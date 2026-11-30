@@ -18,6 +18,7 @@ import importlib.metadata
 import itertools
 import operator
 import pathlib
+import re
 from typing import Any, Optional
 
 # ----------------------------------------------------------------------------------------------------------------------------------
@@ -164,6 +165,28 @@ def column_roles(text: Optional[str]) -> Optional[dict[str, str]]:
     return {key.strip(): value.strip() for key, value in (item.split('=', 1) for item in text.split(',') if '=' in item)}
 
 
+def halves_stacked(table: Table) -> Optional[Table]:
+    """A table printed in two halves side by side, recognised by its header repeating (Man et al. 1987: 'Mean electron energy',
+    'Measured cross section', 'Total error' twice): the right half's rows below the left half's, empty rows dropped; of each pair of
+    headers the one with the more specific unit (the scan's OCR may garble one: '10-"cm2' and '10-16cm2'). None for other tables"""
+    width = len(table.header)
+    if width < 4 or width % 2:
+        return None
+    half = width // 2
+
+    def words(text: str) -> set[str]:
+        return set(re.findall(r'[a-z]{3,}', text.lower()))
+
+    for left, right in zip(table.header[:half], table.header[half:], strict=True):
+        a, b = words(left), words(right)
+        if not a or not b or len(a & b) < 0.5 * min(len(a), len(b)):
+            return None
+    header = [max(pair, key=lambda text: len(header_unit(text) or '')) for pair in zip(table.header[:half], table.header[half:], strict=True)]
+    rows = [row[:half] for row in table.rows] + [row[half:] for row in table.rows]
+    rows = [row for row in rows if any(cell.strip() for cell in row)]
+    return Table(table.number, table.caption, table.pages, header, rows, table.source)
+
+
 def write_reaction_table(args: argparse.Namespace, paper: StoreEntry, table: Table, output: pathlib.Path, name: str, raw_file: pathlib.Path, done: Optional[tuple[list, list[str]]] = None) -> None:
     """A reaction table: the raw copy with its record (<name>-raw), and with --rates [TOPIC] the rate table converted from it
     (<name>-rates[-TOPIC]), whose record points to the raw copy"""
@@ -241,6 +264,10 @@ def write_table(args: argparse.Namespace, paper: StoreEntry, table: Table, outpu
     if reaction:
         write_reaction_table(args, paper, table, output, name, raw_file)
         return
+    stacked = halves_stacked(table)
+    if stacked is not None:  # two halves side by side (energy, Q, error | energy, Q, error): one table, the right half below the left
+        print(f'  two halves side by side: {len(table.rows)} + {len(stacked.rows) - len(table.rows)} rows read as one table of {len(stacked.header)} columns')
+        table = stacked
     parsed = [parse_number(row[0]) for row in table.rows]
     energies = [value for value in parsed if value is not None]
     if len(energies) != len(parsed) or any(b <= a for a, b in itertools.pairwise(energies)):
@@ -387,6 +414,12 @@ def run(args: argparse.Namespace) -> int:
             raise LiteratureError(f'paper {paper_key} not in the store (piclas-db import <pdf> --literature {paper_key} --doi ...)')
         paper = known[paper_key]
         path = str(paper.path)
+        if paper.path.suffix.lower() in ('.djvu', '.djv'):
+            pages = args.page or '<page>'
+            print(f'ERROR: {paper_key} is a DjVu book scan; extract reads PDFs. A scan is entered by hand (tutorial T6, section 4):')
+            print(f'  view the page:   djview {paper.path}   (or: ddjvu -format=pdf -page={pages} {paper.path} page.pdf)')
+            print(f'  empty table:     piclas-db literature template {paper_key} <name> --rates --page {pages} --table <table> -o <directory>')
+            return 1
         if args.table:
             output = pathlib.Path(args.output)
             output.mkdir(parents=True, exist_ok=True)

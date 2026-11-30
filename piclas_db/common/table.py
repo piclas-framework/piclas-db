@@ -78,7 +78,7 @@ def render(headers: list[str], rows: list[Row], width: Optional[int] = None, shr
     """Lines of a table with box-drawing borders; cells of the shrinkable columns are wrapped to fit the width"""
     columns = len(headers)
     width = width or shutil.get_terminal_size((120, 24)).columns
-    natural = [max([len(header), *(len(row.cells[index]) for row in rows)]) for index, header in enumerate(headers)]
+    natural = [max([1, len(header), *(len(row.cells[index]) for row in rows)]) for index, header in enumerate(headers)]  # an empty column: width 1
     widths = fit_widths(natural, width - (3 * columns + 1), list(range(columns)) if shrinkable is None else shrinkable)
 
     def border(left: str, middle: str, right: str, line: str = '─') -> str:

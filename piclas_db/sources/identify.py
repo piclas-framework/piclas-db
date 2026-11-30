@@ -124,8 +124,8 @@ def identify(
 ) -> Identified:
     """Determine provider, kind and dataset of a downloaded file; raises IdentifyError for unknown or invalid files"""
     if literature:
-        if not path.read_bytes()[:5] == b'%PDF-':
-            raise IdentifyError('--literature expects the paper as PDF')
+        if path.read_bytes()[:5] != b'%PDF-' and path.read_bytes()[:8] != b'AT&TFORM':
+            raise IdentifyError('--literature expects the paper as PDF or DjVu (a book scan)')
         if not (doi or reference):
             raise IdentifyError('--literature needs --doi or --reference (how to cite the paper)')
         return Identified(provider='literature', kind='paper', dataset=slug(literature), details={'doi': doi, 'reference': reference})
@@ -135,9 +135,9 @@ def identify(
     if zipfile.is_zipfile(path):
         return identify_lxcat_zip(path)
 
-    if path.read_bytes()[:5] == b'%PDF-':  # a paper without --literature
+    if path.read_bytes()[:5] == b'%PDF-' or path.read_bytes()[:8] == b'AT&TFORM':  # a paper or book scan without --literature
         raise IdentifyError(
-            'a PDF: papers are imported with --literature (key and citation are found automatically); check first with -n:\n'
+            f'a {"PDF" if path.read_bytes()[:5] == b"%PDF-" else "DjVu file"}: papers and books are imported with --literature (key and citation are found automatically); check first with -n:\n'
             f'           piclas-db import {path.name} --literature -n\n'
             f'           piclas-db import {path.name} --literature'
         )

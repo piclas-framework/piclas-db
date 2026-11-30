@@ -178,6 +178,51 @@ def title_lines(text: str) -> str:
     return ' '.join(lines)
 
 
+def family_of(name: str) -> str:
+    """Family name from a full name: 'R. K. Janev', 'Janev, R. K.', 'Martin Luther King Jr.' -> Janev, Janev, King (compound names
+    lose their particles: Hans von der Heydt -> Heydt)"""
+    if ',' in name:
+        return name.partition(',')[0].strip()
+    words = [word for word in name.split() if word.rstrip('.').lower() not in SUFFIXES]
+    return words[-1] if words else ''
+
+
+def from_openlibrary(doc: dict) -> Optional[dict]:
+    """Open Library book as a Crossref-like record (title with subtitle, first author's family name, first year, ISBN, no DOI)"""
+    title = str(doc.get('title') or '')
+    if not title:
+        return None
+    if doc.get('subtitle'):
+        title += ': ' + str(doc['subtitle'])
+    record: dict = {'title': [title], 'DOI': None}
+    if doc.get('first_publish_year'):
+        record['issued'] = {'date-parts': [[int(doc['first_publish_year'])]]}
+    family = family_of(str((doc.get('author_name') or [''])[0]))
+    if family:
+        record['author'] = [{'family': family}]
+    isbns = [str(isbn) for isbn in doc.get('isbn') or []]
+    isbn = next((isbn for isbn in isbns if len(isbn) == 13), isbns[0] if isbns else '')
+    if isbn:
+        record['ISBN'] = isbn
+    return record
+
+
+def openlibrary_search(text: str, file_stem: str, timeout: float = 15.0) -> tuple[list[dict], str]:
+    """(records of the Open Library books best matching the title lines of the PDF, or the file name words of a scan, error); one
+    request per file, only when everything else failed. Open Library (Internet Archive; free, no key) knows books without DOI that
+    Crossref and OpenAlex list only by their reviews (Park 1990); its search also matches author names, so a file name works as it is"""
+    words = title_lines(text) if text.strip() else file_stem
+    query = ' '.join(re.sub(r'[^\w\s]|\d|_', ' ', words).split())[:200]
+    if not query:
+        return [], ''
+    params = {'q': query, 'fields': 'title,subtitle,author_name,first_publish_year,isbn', 'limit': 5}
+    try:
+        data = fetch_json('https://openlibrary.org/search.json?' + urllib.parse.urlencode(params), timeout, 'Open Library')
+    except Unreachable as e:  # only a fallback: the error is reported, the run is not offline
+        return [], str(e)
+    return [record for record in map(from_openlibrary, (data or {}).get('docs') or []) if record], ''
+
+
 def from_openalex(work: dict) -> Optional[dict]:
     """OpenAlex work as a Crossref-like record (title, first author's family name, year, DOI or None); None without title"""
     title = str(work.get('display_name') or work.get('title') or '')
@@ -188,11 +233,7 @@ def from_openalex(work: dict) -> Optional[dict]:
         record['issued'] = {'date-parts': [[int(work['publication_year'])]]}
     authors = work.get('authorships') or []
     name = str(((authors[0].get('author') or {}).get('display_name') or authors[0].get('raw_author_name') or '') if authors else '')
-    if ',' in name:  # Janev, R. K.
-        family = name.partition(',')[0].strip()
-    else:  # R. K. Janev (compound names lose their particles: Hans von der Heydt -> Heydt)
-        words = [word for word in name.split() if word.rstrip('.').lower() not in SUFFIXES]
-        family = words[-1] if words else ''
+    family = family_of(name)
     if family:
         record['author'] = [{'family': family}]
     return record
@@ -279,8 +320,32 @@ def plumber_text(path: pathlib.Path, pages: int) -> Optional[str]:
         return None
 
 
+DJVU_MAGIC = b'AT&TFORM'  # DjVu files (book scans) start with an IFF header
+
+
+def is_djvu(path: pathlib.Path) -> bool:
+    try:
+        with path.open('rb') as file:
+            return file.read(8) == DJVU_MAGIC
+    except OSError:
+        return False
+
+
+def djvu_text(path: pathlib.Path, pages: int) -> str:
+    """Hidden text layer (the OCR of the scanning software) of the first pages of a DjVu file, by djvutxt (DjVuLibre); '' without it"""
+    tool = shutil.which('djvutxt')
+    if not tool:
+        return ''
+    try:
+        return subprocess.run([tool, f'--page=1-{pages}', str(path)], capture_output=True, text=True, timeout=120, check=False).stdout  # noqa: S603 (fixed tool)
+    except (OSError, subprocess.SubprocessError):
+        return ''
+
+
 def pdf_text(path: pathlib.Path, pages: int = 2) -> str:
-    """Text of the first pages: pdfplumber if installed, else pdftotext, else nothing"""
+    """Text of the first pages: pdfplumber if installed, else pdftotext, else nothing; DjVu files by djvutxt"""
+    if is_djvu(path):
+        return djvu_text(path, pages)
     text = plumber_text(path, pages)
     if text is not None:
         return text
@@ -460,7 +525,14 @@ def page_fit(record: dict, pages: Optional[int]) -> int:
 
 
 def pdf_pages(path: pathlib.Path) -> Optional[int]:
-    """Number of pages of the PDF (pdfinfo, else pdfplumber); None if unknown"""
+    """Number of pages of the PDF (pdfinfo, else pdfplumber) or DjVu file (djvused); None if unknown"""
+    if is_djvu(path):
+        djvused = shutil.which('djvused')
+        try:
+            output = subprocess.run([djvused, '-e', 'n', str(path)], capture_output=True, text=True, timeout=60, check=False).stdout if djvused else ''  # noqa: S603
+            return int(output.strip()) if output.strip().isdigit() else None
+        except (OSError, subprocess.SubprocessError):
+            return None
     tool = shutil.which('pdfinfo')
     if tool:
         try:
@@ -487,7 +559,8 @@ def best_hit(hits: list[dict], text: str, scan: bool = False, pages: Optional[in
     by the word share: no character errors there."""
     if not hits:
         return None
-    errors = {id(record): 0 if scan else title_errors(record_title(record), text) for record in hits}
+    del scan  # for scans the haystack is the file name: its words decide acceptance, the title differences only the order
+    errors = {id(record): title_errors(record_title(record), text) for record in hits}
     return max(hits, key=lambda record: (-errors[id(record)], page_fit(record, pages), *evidence(record, text)))
 
 
@@ -495,7 +568,7 @@ def take(result: Citation, record: dict, doi: Optional[str], where: str) -> None
     result.doi, result.doi_found_in, result.title = doi, where if doi else None, record_title(record) or None
     result.first_author, result.year = record_author(record), record_year(record)
     if not result.reference:
-        result.reference, result.reference_from = format_citation(record), 'openalex' if where == 'OpenAlex' else 'crossref'
+        result.reference, result.reference_from = format_citation(record), {'OpenAlex': 'openalex', 'Open Library': 'openlibrary'}.get(where, 'crossref')
 
 
 def checked(path: pathlib.Path, text: str, found: list[tuple[str, str]], result: Citation) -> Citation:
@@ -544,6 +617,17 @@ def checked(path: pathlib.Path, text: str, found: list[tuple[str, str]], result:
             if hit is not None:
                 take(result, hit, hit.get('DOI'), 'OpenAlex')
                 result.notes.append('found by searching OpenAlex for the title: check it' + (' at the link' if hit.get('DOI') else ' (no DOI)'))
+            elif error:
+                rejected.append(error)
+        if not result.doi and not result.reference:  # Open Library: books without DOI (also for scans, by the file name)
+            records, error = openlibrary_search(text, path.stem)
+            fitting = [record for record in records if search_hit(record, text, haystack)]
+            hit = best_hit(fitting, haystack, scan=not has_text)
+            if hit is not None:
+                take(result, hit, None, 'Open Library')
+                if hit.get('ISBN'):
+                    result.reference = f'{result.reference}, ISBN {hit["ISBN"]}'
+                result.notes.append(f'found at Open Library (a book without DOI, ISBN {hit.get("ISBN") or "unknown"}): check title, author and year; the year is the first edition\'s')
             elif error:
                 rejected.append(error)
         if closest_note and not result.doi and not result.reference:  # nothing found at all: show what came closest

@@ -58,3 +58,9 @@ def test_color_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(table.COLOR_MODE, 'mode', 'never')
     monkeypatch.delenv('NO_COLOR')
     assert not table.use_color()
+
+
+def test_table_with_empty_column() -> None:
+    """A column without any text (no header, empty cells) must not break the layout (it crashed in a narrow terminal)"""
+    lines = table.render(['#', '', 'File'], [table.Row(['1', '', 'Park 1990 - Nonequilibrium Hypersonic Aerothermodynamics.djvu'])], width=40)
+    assert lines and all(len(line) <= 40 for line in lines)

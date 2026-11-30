@@ -3,6 +3,24 @@
 piclas-db starts with version 0.1.0. The minor version (0.x.0) is incremented with each development step until the tool is
 feature complete, which will be released as version 1.0.0. The version is defined in `pyproject.toml` only.
 
+## 0.64.1
+
+* `extract --table`: a data table printed in two halves side by side (repeated header) is read as one table, the right half
+  below the left (Man et al. 1987, Table 4: 103 points of e + Xe+ ionization instead of a series per column)
+
+## 0.64.0
+
+Ported from rename-papers 0.12.0, and DjVu for piclas-db:
+
+* Open Library as the last fallback for books without DOI (`openlibrary_search`, `from_openlibrary`, `family_of`): title lines of
+  the first page, or the file name words of a scan; the same checks as other search hits; the citation gets the ISBN
+  (`reference_from: openlibrary`). Park 1990 (Wiley), which Crossref and OpenAlex know only by its reviews, is found
+* Scans without text: fitting search hits are ranked by their title differences against the file name (two titles of a paper
+  series both fit the name's words; the one running along the name wins)
+* DjVu book scans as papers: `import --literature` accepts them (text layer by `djvutxt`, page count by `djvused`, stored with their
+  extension); `import` without `--literature` names the right command; `extract` explains how to enter a book table by hand
+* Fixed: the paper overview crashed when a column had no text at all (width 0)
+
 ## 0.63.5
 
 * `literature add -n --compare`: a legend below the summary explains the marks and colours (=, ≠ with yellow, green and red, –),

@@ -55,7 +55,8 @@ override it.
    taken only if its **whole title is in the text, in order** (compared by letters and digits, so line breaks, hyphenation, accents
    and formula spacing do not matter; in titles of 20 or more letters and digits up to 5 % may differ, for the OCR text layers of old
    scans: `Ar+` read as `AI+`) and its **first author's family name** is on the page (with and without spelled-out
-   umlauts). Of several fitting hits (versions of one paper, e.g. a journal article and its conference paper with the same title
+   umlauts). For a scan without text the file name is compared instead: 60 % of the title words and the author must be in it, and of
+   several such hits the title that runs along the name wins. Of several fitting hits (versions of one paper, e.g. a journal article and its conference paper with the same title
    and author, or papers of a series with almost the same title), the one whose title differs in the fewest characters, then the
    one whose page range fits the page count of the PDF (a whole book against one of its chapters, an article against its
    conference version), then the one whose journal (also abbreviated, as old title pages print it) and year are on the page,
@@ -69,7 +70,12 @@ override it.
    have no DOI: it is stored with the citation. Without a key, all requests of one IP share a small daily budget (about 100);
    a free key from openalex.org/settings/api in `$OPENALEX_API_KEY` raises it. OpenAlex errors (unreachable, HTTP 429) appear
    in the paper's notes.
-5. **Citation** from the Crossref or OpenAlex record: authors (initials), title, journal volume(issue):pages, year (OpenAlex:
+5. **Open Library**: if nothing else was found, Open Library (openlibrary.org, Internet Archive; free, no key) is searched for books
+   without DOI, with the title lines of the first page or, for a scan without text, the words of the file name
+   (`Park 1990 - Nonequilibrium Hypersonic Aerothermodynamics.djvu`); the same checks apply (Crossref and OpenAlex list such books
+   only by their reviews, which fail the author check). The citation gets the ISBN (13 digits preferred); the year is the first
+   edition's.
+6. **Citation** from the Crossref, OpenAlex or Open Library record: authors (initials), title, journal volume(issue):pages, year (OpenAlex:
    first author's family name, title, year).
 
 The import prints one block per paper with a mark (on a terminal in color: green ✓ fine, yellow ! to check, red ✗ failed,
@@ -149,6 +155,12 @@ be in the other; scans without text layer cannot be compared). A match is marked
 
 `--new-version` keeps the file as a further version under the paper's key (its own sha256; extraction records name the exact file,
 so page numbers stay valid). A suffixed key (`park-1993b`) is only given to a different paper of the same first author and year.
+
+**Book scans (DjVu):** papers and books can also be DjVu files (`.djvu`, as many book scans are). Their hidden text layer is read
+with `djvutxt` and their page count with `djvused` (DjVuLibre: `sudo apt install djvulibre-bin`; without it a DjVu file counts as a
+scan without text). They are stored with their extension (`park-1990_<sha8>.djvu`). `extract` reads PDFs only: a table of a book
+scan is entered by hand from the page (`djview`, or one page converted with `ddjvu -format=pdf -page=326 book.djvu page.pdf`), see
+tutorial T6, section 4.
 
 **Key and file name:** `--literature` without a key takes the first author's family name and the year from Crossref (umlauts
 spelled out, other accents dropped: Müller → `mueller-1990`, Gökçen → `goekcen-2007`), with `b`, `c`, ... if the key is taken. The paper is stored as `literature/<key>/<key>_<sha256[:8]>.pdf`

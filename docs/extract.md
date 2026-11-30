@@ -155,6 +155,11 @@ gets a note in its row. Tesseract still misreads small superscripts and subscrip
 the converted rows are not usable as they are; the raw copy (`<table>-raw.csv`, one column per table column) is an aid for entering
 the table by hand (`literature template --rates`), which is the way for scans.
 
+A data table printed in **two halves side by side** (energy, Q, error | energy, Q, error: Man et al. 1987) is recognised by its
+repeated header and read as one table, the right half below the left; of each pair of headers the one with the readable unit is
+kept (an OCR text layer may garble one). Check the units in the records anyway: in such a layer a unit can slip to the column next
+to it.
+
 All twelve data tables of Yoon et al. 2008 (Tables 1–5, 7–9, 11–14, including those continued on the next page, two-column layout,
 several columns with different units) are read with the correct number of rows; Table 13 is identical to the values entered by
 hand. The three `SpeciesDatabase.h5` datasets that cite Yoon et al. (`H-electron-H`, `H2Ion1-electron-electron`,

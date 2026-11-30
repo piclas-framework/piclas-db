@@ -33,6 +33,7 @@ from piclas_db.store import Store
 # ==================================================================================================================================
 
 REAL_OPENALEX_SEARCH, REAL_GET_JSON, REAL_PDF_PAGES = doi_module.openalex_search, doi_module.get_json, doi_module.pdf_pages  # before the autouse fixture
+REAL_OPENLIBRARY_SEARCH = doi_module.openlibrary_search
 PDF = b'%PDF-1.4\n1 0 obj << /Type /Catalog /Metadata 2 0 R >> endobj\n2 0 obj << /Type /Metadata >>\nstream\n<x:xmpmeta><prism:doi>10.9999/test.2001.42</prism:doi></x:xmpmeta>\nendstream\nendobj\ntrailer << /Root 1 0 R >>\n%%EOF\n'
 PLAIN = b'%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n'
 TEXT = 'Journal of Invented Results 12 (2001)\nRate Parameters for Imaginary Plasmas\nA. Author and B. Other\n'
@@ -570,3 +571,99 @@ def test_pdf_pages(tmp_path: pathlib.Path) -> None:
             pdf.savefig(plt.figure())
     plt.close('all')
     assert REAL_PDF_PAGES(path) == 3 and REAL_PDF_PAGES(tmp_path / 'missing.pdf') is None
+
+
+PARK_BOOK = {  # the real answer of Open Library
+    'author_name': ['Chul Park'],
+    'first_publish_year': 1990,
+    'isbn': ['0471510939', '9780471510932'],
+    'title': 'Nonequilibrium hypersonic aerothermodynamics',
+}
+GRIFFITH_REVIEW = {'DOI': '10.1063/1.2809999', 'title': ['Nonequilibrium Hypersonic Aerothermodynamics'], 'author': [{'family': 'Griffith'}]}
+
+
+def test_from_openlibrary() -> None:
+    record = doi_module.from_openlibrary(PARK_BOOK)
+    assert record == {'title': ['Nonequilibrium hypersonic aerothermodynamics'], 'DOI': None, 'issued': {'date-parts': [[1990]]}, 'author': [{'family': 'Park'}], 'ISBN': '9780471510932'}
+    with_subtitle, short_isbn = doi_module.from_openlibrary({**PARK_BOOK, 'subtitle': 'A Sub'}), doi_module.from_openlibrary({**PARK_BOOK, 'isbn': ['0471510939']})
+    assert with_subtitle is not None and with_subtitle['title'] == ['Nonequilibrium hypersonic aerothermodynamics: A Sub']
+    assert short_isbn is not None and short_isbn['ISBN'] == '0471510939'
+    assert doi_module.from_openlibrary({'title': ''}) is None
+    assert [doi_module.family_of(name) for name in ('R. K. Janev', 'Janev, R. K.', 'Martin Luther King Jr.')] == ['Janev', 'Janev', 'King']
+
+
+def test_openlibrary_query(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(doi_module, 'openlibrary_search', REAL_OPENLIBRARY_SEARCH)
+    asked: list[str] = []
+
+    def fetch(url: str, timeout: float, service: str = 'Crossref') -> dict:
+        asked.append(url)
+        return {'docs': [PARK_BOOK]}
+
+    monkeypatch.setattr(doi_module, 'fetch_json', fetch)
+    _, error = doi_module.openlibrary_search('', 'Park 1990 - Nonequilibrium Hypersonic Aerothermodynamics')
+    assert urllib.parse.parse_qs(urllib.parse.urlparse(asked[-1]).query)['q'] == ['Park Nonequilibrium Hypersonic Aerothermodynamics'] and not error
+    doi_module.openlibrary_search(JANEV_TEXT, 'ignored')
+    assert urllib.parse.parse_qs(urllib.parse.urlparse(asked[-1]).query)['q'] == ['Collision Processes in Low Temperature Hydrogen Plasmas']
+    count = len(asked)
+    assert doi_module.openlibrary_search('', '1990 2003') == ([], '') and len(asked) == count  # digits only: no request
+
+    def down(url: str, timeout: float, service: str = 'Crossref') -> dict:
+        raise doi_module.Unreachable('Open Library not reachable: timeout')
+
+    monkeypatch.setattr(doi_module, 'fetch_json', down)
+    assert doi_module.openlibrary_search('', 'Park Nonequilibrium')[1] == 'Open Library not reachable: timeout'
+
+
+def test_book_scan_found_at_openlibrary(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A scan without text: Crossref has only a review (author not in the file name), Open Library the book"""
+    path = tmp_path / 'Park 1990 - Nonequilibrium Hypersonic Aerothermodynamics.pdf'
+    path.write_bytes(PLAIN)
+    monkeypatch.setattr(doi_module, 'pdf_text', lambda path, pages=2: '')
+    monkeypatch.setattr(doi_module, 'get_json', lambda url, timeout: {'items': [GRIFFITH_REVIEW]} if 'query.bibliographic' in url else None)
+    found = {'docs': [PARK_BOOK]}
+    monkeypatch.setattr(doi_module, 'openlibrary_search', lambda text, stem, timeout=15.0: ([doi_module.from_openlibrary(d) for d in found['docs']], ''))
+    cited = doi_module.paper_citation(path, None, None)
+    assert (cited.doi, cited.key(set()), cited.reference_from) == (None, 'park-1990', 'openlibrary')
+    assert 'ISBN 9780471510932' in str(cited.reference) and 'found at Open Library' in cited.notes[-1]
+    for other in ({**PARK_BOOK, 'author_name': ['A. Nobody']}, {**PARK_BOOK, 'title': 'Hypersonic Flow Theory'}):
+        found['docs'] = [other]  # another author, another title: rejected
+        assert doi_module.paper_citation(path, None, None).reference is None
+
+
+def test_scan_ranking_by_file_name() -> None:
+    """Two titles of Man's series both pass the word share of the file name; the one running along the name wins"""
+    name = 'Man 1987 A measurement of the cross section for electron impact ionisation'
+    fitting = [record for record in (MAN_SERIES, MAN) if doi_module.search_hit(record, '', name)]
+    assert len(fitting) == 2
+    hit = doi_module.best_hit(fitting, name, scan=True)
+    assert hit is not None and hit['DOI'] == MAN['DOI']
+
+
+def test_djvu(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """A DjVu book scan: text layer (djvutxt), page count (djvused), stored as a paper with its extension"""
+    import shutil  # noqa: PLC0415
+    import subprocess  # noqa: PLC0415
+
+    from PIL import Image  # noqa: PLC0415
+
+    if not all(shutil.which(tool) for tool in ('c44', 'djvused', 'djvutxt', 'djvm')):
+        pytest.skip('DjVuLibre not installed')
+    pages = []
+    for index in range(3):
+        Image.new('RGB', (200, 100), 'white').save(tmp_path / f'p{index}.ppm')
+        subprocess.run(['c44', str(tmp_path / f'p{index}.ppm'), str(tmp_path / f'p{index}.djvu')], check=True, capture_output=True)
+        pages.append(str(tmp_path / f'p{index}.djvu'))
+    book = tmp_path / 'Park 1990 - Nonequilibrium Hypersonic Aerothermodynamics.djvu'
+    subprocess.run(['djvm', '-c', str(book), *pages], check=True, capture_output=True)
+    (tmp_path / 'text.txt').write_text('(page 0 0 200 100 "Nonequilibrium Hypersonic Aerothermodynamics by Chul Park")')
+    subprocess.run(['djvused', str(book), '-e', f'select 1; set-txt {tmp_path / "text.txt"}', '-s'], check=True, capture_output=True)
+    assert doi_module.is_djvu(book) and 'Chul Park' in doi_module.pdf_text(book) and REAL_PDF_PAGES(book) == 3
+    monkeypatch.setenv('PICLAS_DB_STORE', str(tmp_path / 'store'))
+    assert main(['import', str(book), '-n']) == 1 and 'a DjVu file: papers and books are imported with --literature' in capsys.readouterr().out
+    assert main(['import', str(book), '--literature', 'park-1990', '--reference', 'C. Park, Nonequilibrium Hypersonic Aerothermodynamics, Wiley, 1990']) == 0
+    stored = [entry.path.name for entry in Store(tmp_path / 'store').entries()]
+    assert len(stored) == 1 and stored[0].startswith('park-1990_') and stored[0].endswith('.djvu')
+    capsys.readouterr()
+    assert main(['extract', 'park-1990', '--page', '326', '--table', '1', '--rates', 'air', '-o', str(tmp_path / 'w')]) == 1
+    assert 'is a DjVu book scan' in capsys.readouterr().out

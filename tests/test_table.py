@@ -357,3 +357,16 @@ def test_scan_repairs() -> None:
     assert reactions.scan_reaction('N,+M—>N+N4+M') == 'N2+M→N+N+M?' and reactions.scan_reaction('NO+M>O+O+M') == 'NO+M→O+O+M'
     label, reaction, rest = reactions.reaction_part([Word('N2+M→N+N+M?', 0, 50, 0, 10), Word('N', 60, 65, 0, 10), Word('3.0^22?', 90, 110, 0, 10)])
     assert (label, reaction, [w.text for w in rest]) == ('', 'N2 + M → N + N + M?', ['N', '3.0^22?'])  # the cell alone, not glued to M
+
+
+def test_halves_side_by_side() -> None:
+    """A data table printed in two halves side by side (Man et al. 1987, Table 4): recognised by the repeated header, stacked"""
+    from piclas_db.commands.extract import halves_stacked  # noqa: PLC0415
+    from piclas_db.extract.table import Table  # noqa: PLC0415
+
+    header = ['Mean electron energy E (eV)', 'Measured cross section Q (10-"cm2)', 'Total error in Q (%)', 'Mean electron energy E (eV)', 'Measured cross section Q (10-16 cm2)', 'Total error in Q (%)']
+    rows = [['20.5', '0.022', '6', '93', '2.021', '4.1'], ['21', '0.047', '6', '96', '1.997', '4.1'], ['21.5', '0.100', '6', '', '', '']]
+    stacked = halves_stacked(Table('4', 'Table 4', [8], header, rows, 'text'))
+    assert stacked is not None and [row[0] for row in stacked.rows] == ['20.5', '21', '21.5', '93', '96']  # empty cells dropped
+    assert stacked.header[1] == 'Measured cross section Q (10-16 cm2)'  # the header with the readable unit
+    assert halves_stacked(Table('1', 'Table 1', [1], ['E', 'Q1', 'Q2', 'Q3'], [['1', '2', '3', '4']], 'text')) is None  # no repeated header
