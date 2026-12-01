@@ -3,6 +3,18 @@
 piclas-db starts with version 0.1.0. The minor version (0.x.0) is incremented with each development step until the tool is
 feature complete, which will be released as version 1.0.0. The version is defined in `pyproject.toml` only.
 
+## 0.70.0
+
+* `literature compare`: rows that differ only in how the reaction is written (a misprint corrected in one reading, the same third
+  body and values) are paired, and rows with the same pair of reactions shown as one item (Park 1993: 1 item instead of 20); a
+  decision recorded in the first reading's notes makes them agree (`✓ decided (in the notes)`, exit code 0)
+
+## 0.69.0
+
+* `literature add -n --compare`: a row with a third body is compared with the reaction the model uses for that third body (the
+  explicit one, or the M reaction whose non-reactive species of the model include it); before, any reaction with the same
+  reactants and products was taken (Park 1993: O2 + N matched O2 + e-, NO + NO matched NO + A, hiding findings A16 and A19)
+
 ## 0.68.0
 
 * `extract --rates --rows R18,R19`: only these rows of a table are converted and checked, the record notes it (Plane et al. 2015:

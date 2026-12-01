@@ -547,6 +547,34 @@ def in_model(attributes: dict, model: Optional[str]) -> bool:
     return model is None or any(name == model or name.endswith('_' + model) for name in model_names(attributes))
 
 
+CLASSES = {'molecules', 'atoms', 'others', 'all'}
+
+
+def partners(attributes: dict, explicit: Optional[str], model: Optional[str]) -> Optional[set[str]]:
+    """The third bodies a reaction of the database applies to: its explicit partner (N2 + electron), or the non-reactive species of
+    the model's entry in ChemistryModel (N2 + M: 'N2,O2,NO' in Air_5Spec_8Reac_Park1993); None for a reaction without third body"""
+    if explicit and explicit != 'M':
+        return {explicit}
+    found: set[str] = set()
+    for entry in as_list(attributes.get('ChemistryModel')):
+        name = str(entry[0]) if isinstance(entry, list) else str(entry)
+        species = str(entry[1]) if isinstance(entry, list) and len(entry) > 1 else ''
+        if model is None or name == model or name.endswith('_' + model):
+            found |= {item.strip() for item in species.split(',') if item.strip()}
+    return found or None
+
+
+def applies(row: RateRow, bodies: Optional[set[str]]) -> bool:
+    """A database reaction is the one for the row's third body: both without one, or the row's species among its third bodies (a class
+    such as molecules or others is not compared by species)"""
+    species = [body for body in row.third_bodies if body not in CLASSES]
+    if not row.third_bodies:
+        return bodies is None
+    if bodies is None:
+        return False
+    return all(body in bodies for body in species)
+
+
 def database_matches(database: Database, row: RateRow, unit: str, model: Optional[str] = None) -> tuple[list[str], Optional[tuple[str, list[str]]]]:
     """Reactions of a database with the same reactants and products and the same C, n and T_d as a table row; else the closest one
     (by C) with its differences. With a chemistry model: only the reactions of that model (a model that stores only the forward
@@ -557,9 +585,9 @@ def database_matches(database: Database, row: RateRow, unit: str, model: Optiona
         attributes = reaction.attributes
         if 'Arrhenius-Prefactor' not in attributes or not in_model(attributes, model):
             continue
-        key, _ = canonical([str(s) for s in as_list(attributes.get('Reactants'))], [str(s) for s in as_list(attributes.get('Products'))])
-        if key != row.key:
-            continue
+        key, explicit = canonical([str(s) for s in as_list(attributes.get('Reactants'))], [str(s) for s in as_list(attributes.get('Products'))])
+        if key != row.key or not applies(row, partners(attributes, explicit, model)):
+            continue  # another reaction, or the same one for other third bodies (O2 + e- is not the reaction of O2 + N)
         C, n, Td = (as_float(attributes.get(item)) for item in ('Arrhenius-Prefactor', 'Arrhenius-Powerfactor', 'Activation-Energy_K'))
         differences = same(row, unit, C, n, Td)
         if not differences:
@@ -799,14 +827,19 @@ def expanded_rows(text: str) -> dict[tuple[str, str], list[RateRow]]:
 
 @dataclass
 class Difference:
-    kind: str  # differs, first (only in the first reading), second (only in the second)
+    kind: str  # differs, first (only in the first reading), second (only in the second), reaction (same row, reaction written differently)
     where: str  # the reaction as written, with the third body
     body: str  # the single third body ('' without)
     first: Optional[RateRow]
     second: Optional[RateRow]
     fields: list[tuple[str, str, str]]  # (field, first, second) for 'differs': C, n, Td, Tx
 
+    bodies: list[str] = field(default_factory=list)  # kind reaction: the third bodies of all rows with this pair of reactions
+
     def text(self) -> str:
+        if self.kind == 'reaction' and self.first and self.second:
+            where = f' [{", ".join(self.bodies)}]' if self.bodies and self.bodies != [''] else ''
+            return f'reaction differs:   {self.first.reaction} vs. {self.second.reaction}{where} ({len(self.bodies)} row(s), same values)'
         if self.kind == 'first':
             return f'only in the first:  {self.where} (row {self.first.row if self.first else "?"})'
         if self.kind == 'second':
@@ -836,7 +869,36 @@ def compare_details(first: str, second: str) -> tuple[int, list[Difference]]:
             differences.append(Difference('differs', where, body, x, y, fields))
         else:
             same += 1
-    return same, differences
+    return same, paired(differences)
+
+
+def paired(differences: list[Difference]) -> list[Difference]:
+    """A row only in the first and one only in the second with the same reactants, third body and values are one row whose reaction is
+    written differently (a misprint corrected in one reading: NO + M -> N + O + M vs. as printed NO + M -> O + O + M); rows with the same
+    pair of reactions are one item"""
+
+    def values(row: RateRow) -> tuple:
+        return (row.key.reactants, f'{row.C:.4g}', f'{row.n:g}', f'{row.Td:g}', row.Tx)
+
+    firsts = [d for d in differences if d.kind == 'first' and d.first]
+    seconds = [d for d in differences if d.kind == 'second' and d.second]
+    used: set[int] = set()
+    groups: dict[tuple[str, str], Difference] = {}
+    for a in firsts:
+        if a.first is None:
+            continue
+        key = values(a.first)
+        match = next((b for b in seconds if id(b) not in used and b.body == a.body and b.second is not None and values(b.second) == key), None)
+        if match is None or match.second is None:
+            continue
+        used |= {id(a), id(match)}
+        pair = (a.first.reaction, match.second.reaction)
+        if pair in groups:
+            groups[pair].bodies.append(a.body)
+        else:
+            groups[pair] = Difference('reaction', a.where, a.body, a.first, match.second, [], [a.body])
+    rest = [d for d in differences if id(d) not in used]
+    return list(groups.values()) + rest
 
 
 def compare_readings(first: str, second: str) -> tuple[int, list[str]]:

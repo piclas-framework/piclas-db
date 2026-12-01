@@ -356,7 +356,10 @@ computes from the forward rate). Nothing is stored. When the record names a chem
 reactions of that model are compared: a model that stores only the forward direction of an exchange reaction (Laux 1995) shows the
 reverse rows of its paper as `– not in Laux1995 (in: Farbar2008)`, not as a difference with another paper's values. Without a
 chemistry model (a paper no model cites directly, e.g. Park 2001), all models are compared: `=` then names the models that take the
-paper's values (`= N2+C_CN+N#2 (Johnston2014, Park1994)`), and `≠` is gray, since another paper's reaction is expected to differ. C appears twice: as in the paper (in the unit of the record, named in the column header, so that the value can be found on the page)
+paper's values (`= N2+C_CN+N#2 (Johnston2014, Park1994)`), and `≠` is gray, since another paper's reaction is expected to differ. Rows with a
+third body are compared with the reaction the model uses for that third body: the explicit one (`N2 + e-`) or the `M` reaction
+whose non-reactive species (per model, in `ChemistryModel`) include it, so that a row for O2 + N is not matched with O2 + e- that
+happens to carry the same values. C appears twice: as in the paper (in the unit of the record, named in the column header, so that the value can be found on the page)
 and converted to PICLas units (m^3/s per molecule, m^6/s for three-body reactions), which is what is compared. On a terminal, in a
 row with `≠` the row's name (label, reaction, third body) is yellow, and each compared value (C, n, T_d) is
 green where it matches the database and red where it differs, so only the differing values stand out; `=` is green, `–` gray
@@ -429,7 +432,10 @@ piclas-db literature compare first/table2-rates-air.extraction.yaml second/table
 
 `compare` takes two rate tables or their records, compares row by row per third body (`"N2, O2, NO"` in one row counts as three
 rows, so grouping does not matter), names the reaction as written in the table, and reports differing units or chemistry models
-of the records. For every difference it prints the command for either outcome (red ✗ values differ, yellow ! a row in one reading
+of the records. Rows that differ only in how the reaction is written (a misprint corrected in one reading: Park 1993
+`NO + M -> N + O + M` against the printed `NO + M -> O + O + M`, all values the same) are one item; once the first reading's notes
+record the decision (naming the printed reaction and the entered products), they count as agreeing (`✓ decided (in the notes)`).
+For every difference it prints the command for either outcome (red ✗ values differ, yellow ! a row in one reading
 only): correct the first reading (`literature row`), or record that the second is wrong (`literature note`); when they agree, it
 prints the note for the double entry and the next check. Exit code 0 if the readings agree, 1 otherwise. When they agree, one of them is stored (`literature add`), with
 `method: manual` and a note on the double entry; the other can be kept outside the store.

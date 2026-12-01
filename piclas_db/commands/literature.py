@@ -164,6 +164,17 @@ def reading(path: pathlib.Path) -> tuple[str, dict]:
         raise LiteratureError(f'cannot read {path}: {e}') from e
 
 
+def recorded(note: str, printed: str, entered: str) -> bool:
+    """A note records the decision if it names the other reading's reaction and, apart from it, the products of this one (spaces and
+    arrows aside): 'rows 22-31: printed NO + M -> O + O + M (misprint), entered as N + O + M'"""
+
+    def squeezed(text: str) -> str:
+        return re.sub(r'\s+|→|->|⇌', '', text)
+
+    text, other = squeezed(note), squeezed(printed)
+    return other in text and squeezed(entered.rsplit('->', maxsplit=1)[-1]) in text.replace(other, '')
+
+
 def compare_tables(first: pathlib.Path, second: pathlib.Path) -> int:
     """literature compare: two readings of one table (double entry), row by row per third body; for every difference the commands
     that resolve it, whichever reading the page shows to be wrong; exit code 1 if they differ"""
@@ -196,6 +207,13 @@ def compare_tables(first: pathlib.Path, second: pathlib.Path) -> int:
         label, body = str(getattr(row, 'row', '?')), column_body(row, body)
         return f'{label}@{body}' if body else label  # one row of a third-body block
 
+    notes = [str(note) for note in (record_a.get('notes') or [])] if record_a else []
+    decided = [
+        difference
+        for difference in differences
+        if difference.kind == 'reaction' and difference.first and difference.second and any(recorded(note, difference.second.reaction, difference.first.reaction) for note in notes)
+    ]
+    differences = [difference for difference in differences if difference not in decided]
     for difference in differences:
         if difference.kind == 'differs' and difference.first and difference.second:
             values = ' '.join(f'{name}={value}' for name, _, value in difference.fields)
@@ -213,6 +231,22 @@ def compare_tables(first: pathlib.Path, second: pathlib.Path) -> int:
                     ],
                 )
             )
+        elif difference.kind == 'reaction' and difference.first and difference.second:
+            rows = sorted({row.row for row in (difference.first,)} | set())
+            problems.append(
+                (
+                    'check',
+                    difference.text(),
+                    [
+                        (
+                            'a decision (a misprint corrected in one reading): record it once',
+                            f'piclas-db literature note {record} "rows with {difference.first.reaction}: printed {difference.second.reaction}, entered as {difference.first.reaction} (misprint)"',
+                        ),
+                        ('your reading is wrong', f'piclas-db literature row {record} set ROW "reaction={difference.second.reaction}" --note "..."   (for each of the {len(difference.bodies)} row(s))'),
+                    ],
+                )
+            )
+            del rows
         elif difference.kind == 'first' and difference.first:
             problems.append(
                 (
@@ -238,8 +272,11 @@ def compare_tables(first: pathlib.Path, second: pathlib.Path) -> int:
                     ],
                 )
             )
+    for difference in decided:  # a misprint corrected in one reading, recorded in the first reading's notes
+        print(marked(f'decided (in the notes): {difference.text().removeprefix("reaction differs:").strip()}', 'ok'))
     if not problems:
-        print(marked(f'{same} row(s) agree, the two readings agree', 'ok'))
+        agreed = same + sum(len(difference.bodies) for difference in decided)
+        print(marked(f'{agreed} row(s) agree, the two readings agree' + (' (with the decisions above)' if decided else ''), 'ok'))
         if record_a:
             print(styled('  next:', 'heading'))
             print('    ' + styled(f'piclas-db literature note {first} "compared with the second reading {second} (literature compare): agree"', 'command'))

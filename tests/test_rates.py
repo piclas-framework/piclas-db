@@ -184,19 +184,20 @@ def test_build_reactions_from_rate_tables(tmp_path: pathlib.Path, monkeypatch: p
     shutil.copytree(record_file.parent, other)
     data = other / str(yaml.safe_load(record_file.read_text())['data'])
     rows = list(csv.DictReader(line for line in data.read_text().splitlines() if not line.startswith('#')))
-    rows[0]['C'] = '9.9e9'
+    changed = next(row for row in rows if row['third_body'] == 'molecules')  # the row the database has a reaction for
+    changed['C'] = '9.9e9'
     with data.open('w', newline='') as file:
         writer = csv.DictWriter(file, fieldnames=list(rows[0]), lineterminator='\n')
         writer.writeheader()
         writer.writerows(rows)
-    cells = [rows[0]['row']]
+    cells = [changed['row']]
     os.environ['COLUMNS'] = '250'  # a usual terminal: the comparison cell in one line
     try:
         assert main(['literature', 'add', '-n', str(other / record_file.name), '--compare', str(tmp_path / 'out.h5'), '--color', 'always']) == 0
     finally:
         del os.environ['COLUMNS']
     out = capsys.readouterr().out
-    line = next(line for line in out.splitlines() if '\x1b[31m≠ ' in line)
+    line = next(line for line in out.splitlines() if '\x1b[31m≠ ' in line and '│' in line)  # a row of the table, not the legend
     assert f'\x1b[33m{cells[0]}' in line and '\x1b[31m≠ ' in line  # the row's name yellow, the comparison red
     # red: the changed C (as printed and converted), the comparison (in two parts around the highlighted values); green: n and T_d
     assert line.count('\x1b[31m') == 4 and line.count('\x1b[32m') == 2
@@ -273,3 +274,40 @@ def test_row_of_a_block(tmp_path: pathlib.Path) -> None:
     edit_rows(tmp_path / 'r.extraction.yaml', 'delete', ['1@O'])
     rows = (tmp_path / 'rates.csv').read_text().splitlines()[1:]
     assert rows == ['1,N2 + M -> N + N + M,N,3.0^22,-1.6,113200,Ta', '1,N2 + M -> N + N + M,"N2, NO",7.0^21,-1.6,113200,Ta', '1,N2 + M -> N + N + M,O2,7.0^22,-1.6,113200,Ta']
+
+
+def test_third_body_of_the_model() -> None:
+    """A row is compared with the reaction the model uses for its third body: O2 + N with O2 + A (non-reactive species of the model's
+    entry), O2 + e- with the explicit electron reaction, not the other way round"""
+    db = Database(path='test.h5', schema=Schema.SPECIES_DATABASE)
+    model = 'Air_5Spec_8Reac_Test1993'
+    db.reactions['O2+A_O+A+O#1'] = Reaction(
+        'O2+A_O+A+O#1', {'Reactants': ['O2'], 'Products': ['O', 'O'], 'Arrhenius-Prefactor': 1.66e-8, 'Arrhenius-Powerfactor': -1.5, 'Activation-Energy_K': 59360.0, 'ChemistryModel': [[model, 'N,O']]}
+    )
+    db.reactions['O2+electron_O+O+electron#1'] = Reaction(
+        'O2+electron_O+O+electron#1',
+        {'Reactants': ['O2', 'electron'], 'Products': ['O', 'electron', 'O'], 'Arrhenius-Prefactor': 1.661e-8, 'Arrhenius-Powerfactor': -1.5, 'Activation-Energy_K': 59500.0, 'ChemistryModel': [[model, '']]},
+    )
+    rows = rates.read_rate_table('row,reaction,third_body,C,n,Td,Tx\n1,O2 + M -> O + O + M,N,1.0^22,-1.5,59500,Ta\n2,O2 + M -> O + O + M,e-,1.0^22,-1.5,59500,Ta\n')
+    _, lines, _ = rates.preview(rows, 'cm^3/(mol s)', db, 'Test1993')
+    assert lines[0][-1].startswith('≠ O2+A_O+A+O#1: T_d 59360 vs. 59500') and lines[1][-1] == '= O2+electron_O+O+electron#1'
+
+
+def test_reaction_written_differently(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A misprint corrected in one reading: the rows are paired as one item (not 'only in the first' and 'only in the second'); once
+    the decision is in the first reading's notes, the readings agree"""
+    record = {'format': 'piclas-db extraction record', 'format_version': 1, 'name': 'r', 'data': 'r.csv', 'rate_table': True, 'notes': []}
+    header = 'row,reaction,third_body,C,n,Td,Tx\n'
+    for name, reaction in (('a', 'NO + M -> N + O + M'), ('b', 'NO + M -> O + O + M')):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / 'r.extraction.yaml').write_text(yaml.safe_dump(record))
+        (tmp_path / name / 'r.csv').write_text(header + f'3,{reaction},"N, O",1.1^17,0,75500,Ta\n3,{reaction},N2,5.0^15,0,75500,Ta\n4,N2 + O -> NO + N,,6.4^17,-1,38400,T\n')
+    first, second = str(tmp_path / 'a' / 'r.extraction.yaml'), str(tmp_path / 'b' / 'r.extraction.yaml')
+    assert main(['literature', 'compare', first, second]) == 1
+    out = capsys.readouterr().out
+    assert '1 row(s) agree, 1 difference(s)' in out and 'reaction differs:   NO + M -> N + O + M vs. NO + M -> O + O + M [N, N2, O] (3 row(s), same values)' in out
+    assert 'only in the' not in out
+    assert main(['literature', 'note', first, 'rows 3: printed NO + M -> O + O + M (misprint), entered as N + O + M']) == 0
+    assert main(['literature', 'compare', first, second]) == 0
+    out = capsys.readouterr().out
+    assert '✓ decided (in the notes)' in out and '4 row(s) agree, the two readings agree (with the decisions above)' in out
