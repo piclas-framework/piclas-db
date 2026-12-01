@@ -352,9 +352,32 @@ row,reaction,third_body,C,n,Td,Tx
 Before storing, `literature add -n RECORD.yaml` checks the record and shows every row as understood (reaction, third bodies, C
 converted to PICLas units, n, T_d, Tx); with `--compare DATABASE.h5` each row is also looked up among the database's reactions: `=`
 the reactions with the same values, `≠` the closest one with its differences, `–` no such reaction (e.g. recombinations, which PICLas
-computes from the forward rate). Nothing is stored. On a terminal, in a row with `≠` the row's name (label, reaction, third body) is yellow, and each compared value (C, n, T_d) is
+computes from the forward rate). Nothing is stored. When the record names a chemistry model (`quantity.assignment.chemistry_model`), only the
+reactions of that model are compared: a model that stores only the forward direction of an exchange reaction (Laux 1995) shows the
+reverse rows of its paper as `– not in Laux1995 (in: Farbar2008)`, not as a difference with another paper's values. On a terminal, in a row with `≠` the row's name (label, reaction, third body) is yellow, and each compared value (C, n, T_d) is
 green where it matches the database and red where it differs, so only the differing values stand out; `=` is green, `–` gray
 (`--color always|never`).
+
+### Correcting a rate table by command
+
+`extract --rates` lists what to check and prints the command for each correction; the same commands work for tables entered by hand.
+They change the rate table and write the reason into the record's notes in one step, and they write only if the table stays
+readable (a row they write that does not balance is flagged, not refused: a misprint may be kept as printed):
+
+```bash
+piclas-db literature row RECORD add "15F,O + NO+ -> O2 + N+,,1.66e-18,0.5,77200,T" --note 'row 15F: printed "77 2000", entered as 77200'
+piclas-db literature row RECORD set 1E "reaction=N2 + e- -> N + N + e-" --note "row 1E: printed N + N + A (misprint)"
+piclas-db literature row RECORD set 2 n=-0.5 Td=59500 --note "row 2: read again from the page"
+piclas-db literature row RECORD keep R18 R19 --note "only R18 and R19 used"           # delete all other rows
+piclas-db literature row RECORD delete 7 --note "row 7: radiative recombination, not an Arrhenius reaction"
+piclas-db literature note RECORD "M taken as molecules, A as atoms (DSMC classes; the paper lists no species)"
+```
+
+`RECORD` is the `.extraction.yaml` of the rate table. `add` takes a whole row in the table's order (`row,reaction,third_body,C,n,Td,Tx`;
+quote it); a row added for a `# not converted` comment replaces that comment. `set` and `delete` act on every row with that label (a
+third-body block of Park's tables shares one label), or with `ROW@SPECIES` on the row of one third body only (`set 1@O2 C=7.0^22`;
+a row listing several species, `"N2, O2, NO"`, is split so that only O2 changes). The record keeps facts and decisions only; what `extract` asks you to check
+stays in its output.
 
 ### Two ways to a rate table
 
@@ -377,21 +400,44 @@ piclas-db literature compare first/table2-rates-air.extraction.yaml second/table
 ```
 
 ```
-125 row(s) agree, 2 difference(s):
-  differs:            N2 + M -> N + N + M [O2]: C 7e+21 vs. 7e+22
-  only in the second: NO + M -> O + O + M [N] (row 3)
-Look up every difference on the page: one of the two readings is wrong there, or a decision (misprint) differs.
+✗ 125 row(s) agree, 2 difference(s)
+  Look each one up on the page: one of the two readings is wrong there, or a decision (misprint) differs. Then:
+    ✗ differs:            N2 + M -> N + N + M [O2]: C 7e+21 vs. 7e+22
+        your reading is wrong: piclas-db literature row first/table2-rates-air.extraction.yaml set 1@O2 C=7e+22 --note "row 1: corrected after the double entry (C 7e+21 vs. 7e+22)"
+        the second is wrong: piclas-db literature note first/table2-rates-air.extraction.yaml "second reading wrong in row 1 (C 7e+21 vs. 7e+22); the page shows the first"
+    ! only in the second: NO + M -> O + O + M [N] (row 3)
+        your reading missed it: piclas-db literature row first/table2-rates-air.extraction.yaml add "3,NO + M -> O + O + M,N,1.1e+17,0.0,75500,Ta" --note "row 3: added after the double entry"
+        not on the page: piclas-db literature note first/table2-rates-air.extraction.yaml "second reading has a row 3 [N] that is not in the table"
+  then compare again:
+    piclas-db literature compare first/table2-rates-air.extraction.yaml second/table2-rates-air.extraction.yaml
 ```
 
 `compare` takes two rate tables or their records, compares row by row per third body (`"N2, O2, NO"` in one row counts as three
 rows, so grouping does not matter), names the reaction as written in the table, and reports differing units or chemistry models
-of the records. Exit code 0 if the readings agree, 1 otherwise. When they agree, one of them is stored (`literature add`), with
+of the records. For every difference it prints the command for either outcome (red ✗ values differ, yellow ! a row in one reading
+only): correct the first reading (`literature row`), or record that the second is wrong (`literature note`); when they agree, it
+prints the note for the double entry and the next check. Exit code 0 if the readings agree, 1 otherwise. When they agree, one of them is stored (`literature add`), with
 `method: manual` and a note on the double entry; the other can be kept outside the store.
 
 Names: `<table>-rates-<mixture>` for a rate table (`table2-rates-air`, `table2-rates-titan`) and `<table>-raw` for the raw copy of
-the table it was converted from (`extract --table --rates`, [extract.md](extract.md)). `literature list` shows every extraction with
-its page (PDF page, printed page in brackets where recorded), table, kind (raw copy, rate table with mixture and chemistry model,
-data series, parameter table, fit formula), rows, method and review status.
+the table it was converted from (`extract --table --rates`, [extract.md](extract.md)). `literature list` shows the store's papers and extractions as one table, a line per entry:
+
+```
+┌─────────────────────────────┬──────┬─────────┬──────────────────────────────┬──────┬────────┬────────────┬──────────────────────────────┐
+│ Paper / extraction          │ Page │ Table   │ Kind                         │ Rows │ Method │ Review     │ DOI and citation             │
+├─────────────────────────────┼──────┼─────────┼──────────────────────────────┼──────┼────────┼────────────┼──────────────────────────────┤
+│ farbar-2008                 │      │         │ paper                        │      │        │            │ 10.2514/6.2008-4103  E. Far… │
+│   table2-rates-air@2e780dec │ 9    │ table 2 │ rate table (air), Farbar2008 │   47 │ text   │ ✓ approved │                              │
+│   table2-raw@50572ba3       │ 9    │ table 2 │ raw copy                     │   47 │ text   │ ! pending  │                              │
+│ park-1990                   │      │         │ book scan                    │      │        │            │ C. Park, Nonequilibrium Hyp… │
+└─────────────────────────────┴──────┴─────────┴──────────────────────────────┴──────┴────────┴────────────┴──────────────────────────────┘
+2 paper(s), 2 extraction(s): 1 approved, 1 pending, 0 rejected
+```
+
+The page is the PDF page, with the printed page in brackets where recorded; the kind says what an extraction holds (raw copy, rate
+table with mixture and chemistry model, data series, parameter table, fit formula); the review status is colored (green approved,
+yellow pending, red rejected). Citations are cut to the terminal's width (the whole one: `piclas-db store` or the record).
+`literature list KEY ...` shows only those papers; `literature list | grep pending` what still needs a review.
 
 `rebuild --explain` compares every Arrhenius reaction of a database with all rate tables in the store ([rebuild.md](rebuild.md)).
 

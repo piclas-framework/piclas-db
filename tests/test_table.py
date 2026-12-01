@@ -269,7 +269,15 @@ def test_reaction_table_to_rate_table(tmp_path: pathlib.Path, monkeypatch: pytes
     capsys.readouterr()
     assert main(['literature', 'list']) == 0
     out = capsys.readouterr().out
-    assert 'raw copy, 3 rows' in out and 'rate table (air), Test2008, 3 rows' in out and 'p. 1' in out
+    monkeypatch.setenv('COLUMNS', '200')  # a usual terminal: one line per entry
+    assert main(['literature', 'list']) == 0
+    out = capsys.readouterr().out
+    lines = out.splitlines()
+    raw = next(line for line in lines if 'table2-raw@' in line)
+    rates_line = next(line for line in lines if 'table2-rates-air@' in line)
+    assert 'raw copy' in raw and '│    3 │' in raw and 'rate table (air), Test2008' in rates_line and '! pending' in rates_line
+    assert lines[0].startswith('┌') and '2 extraction(s): 0 approved, 2 pending' in out
+    assert main(['literature', 'list', 'test-2008']) == 0 and main(['literature', 'list', 'no-such-paper']) == 1  # one paper; unknown
 
 
 def test_rate_conversion() -> None:
@@ -357,6 +365,8 @@ def test_scan_repairs() -> None:
     assert reactions.scan_reaction('N,+M—>N+N4+M') == 'N2+M→N+N+M?' and reactions.scan_reaction('NO+M>O+O+M') == 'NO+M→O+O+M'
     label, reaction, rest = reactions.reaction_part([Word('N2+M→N+N+M?', 0, 50, 0, 10), Word('N', 60, 65, 0, 10), Word('3.0^22?', 90, 110, 0, 10)])
     assert (label, reaction, [w.text for w in rest]) == ('', 'N2 + M → N + N + M?', ['N', '3.0^22?'])  # the cell alone, not glued to M
+    label, reaction, rest = reactions.reaction_part([Word('24)N+N→N+2', 0, 50, 0, 10), Word('+e−', 52, 60, 0, 10), Word('4.4^7', 90, 110, 0, 10)])
+    assert (label, reaction, [w.text for w in rest]) == ('24', 'N + N → N+2 + e−', ['4.4^7'])  # continued in the next word (Park 2001)
 
 
 def test_halves_side_by_side() -> None:

@@ -229,23 +229,59 @@ def write_reaction_table(args: argparse.Namespace, paper: StoreEntry, table: Tab
     record['quantity']['mixture'] = args.rates or None
     record['derived_from'] = f'literature/{paper_key}/{name}-raw@{sha256(raw_file)[:8]}'
     record['parameters'] = {'command': command_of(args)}
-    notes = sorted({row.note for row in converted if row.note and 'taken as' in row.note})
-    notes += [f'row {row.row}: {row.note}' for row in converted if row.note and 'taken as' not in row.note]
-    notes += [f'not converted: {problem}' for problem in problems]
+    # the record keeps facts and decisions; what is still to be done goes to the output only
+    notes = sorted({str(row.note).replace(': check the paper', '') for row in converted if row.note and 'taken as' in row.note})
     if table.source == 'ocr':
         notes.insert(0, 'read by OCR from a scan: species and exponents are often misread; check every row against the page, or enter the table by hand')
     notes.append('controlling temperature not printed: entered as T (change Tx where the paper says otherwise)')
     record['notes'] = notes
     rates_record = output / f'{rates_name}.extraction.yaml'
     rates_record.write_text(yaml.safe_dump(record, sort_keys=False, allow_unicode=True, width=1000))
-    print(f'  rate table: {len(converted)} row(s) converted -> {output / rates_name}.csv, record {rates_record}')
-    print(f'    unit of C: {unit or "NOT FOUND: set columns.rate.unit in the record (or --rate-unit)"}; chemistry model: {args.chemistry_model or "(none; --chemistry-model, e.g. Farbar2008)"}')
-    for note in notes[:-1]:
-        print(f'    check: {note}')
-    print('  next: check both against the page, then')
-    print(f'    piclas-db literature add -n {rates_record} --compare <database.h5>')
-    print(f'    piclas-db literature add {raw_record}')
-    print(f'    piclas-db literature add {rates_record}')
+    print(rate_table_report(rates_record, raw_record, table, converted, problems, unit, args.chemistry_model))
+
+
+def rate_table_report(rates_record: pathlib.Path, raw_record: pathlib.Path, table: Table, converted: list, problems: list[str], unit: Optional[str], model: Optional[str]) -> str:
+    """What extract --rates did, what to check, and the command for each correction (colors: common/style.py)"""
+    from piclas_db import rates  # noqa: PLC0415
+    from piclas_db.common.style import marked, styled  # noqa: PLC0415
+
+    record = str(rates_record)
+    printed = {str(row[0]): row for row in table.rows if row}  # as printed, by row label
+    lines = [styled(f'  rate table {rates_record.name.removesuffix(".extraction.yaml")}', 'heading')]
+    lines.extend(
+        [
+            '    ' + marked(f'{len(converted)} row(s) converted', 'ok') + styled(f'  -> {rates_record.parent / rates_record.name.replace(".extraction.yaml", ".csv")}', 'quiet'),
+            '    ' + (marked(f'unit of C: {unit}', 'ok') if unit else marked('unit of C not found: set it with --rate-unit "cm^3/(mol s)" (or in the record)', 'error')),
+            '    ' + (marked(f'chemistry model: {model}', 'ok') if model else marked('no chemistry model (--chemistry-model, e.g. Farbar2008; none if no model cites the paper)', 'check')),
+        ]
+    )
+    todo: list[tuple[str, str]] = []  # (what, command)
+    taken = sorted({str(row.note).split(':')[0] for row in converted if row.note and 'taken as' in row.note})
+    if taken:
+        todo.append((', '.join(taken) + ' (the paper does not list the species)', f'piclas-db literature note {record} "M taken as molecules, A as atoms (DSMC classes; the paper lists no species)"'))
+    for row in converted:
+        if row.note and 'one side only' in row.note:
+            todo.append((f'row {row.row}: {row.note}', f'piclas-db literature row {record} set {row.row} "reaction=<as it should read>" --note "row {row.row}: printed ..., entered as ... (misprint)"'))
+        elif row.note and 'not balanced' in row.note:
+            todo.append((f'row {row.row}: {row.note}', f'piclas-db literature note {record} "row {row.row}: not balanced as printed; kept as printed"   (or: literature row ... set {row.row} "reaction=...")'))
+        elif row.note and 'OCR uncertain' in row.note:
+            todo.append((f'row {row.row}: {row.note}', f'piclas-db literature row {record} set {row.row} C=<as on the page> --note "row {row.row}: read from the page"'))
+    for problem in problems:
+        label = problem.split(':', 1)[0]
+        cells = printed.get(label)
+        try:
+            reaction = rates.convert_reaction(cells[1])[0] if cells and len(cells) > 1 else '<reaction>'
+        except (rates.RateError, ValueError):
+            reaction = '<reaction>'
+        body = '<third body>' if re.search(r'(^|\s)[MA](\s|$)', reaction) else ''  # only a reaction with M or A has one
+        todo.append((f'row {problem} (not converted)', f'piclas-db literature row {record} add "{label},{reaction},{body},<C>,<n>,<T_d>,T" --note "row {label}: printed ..., entered as ..."'))
+    if todo:
+        lines.append(styled('  to check, on the page, and the command for each correction:', 'heading'))
+        for what, command in todo:
+            lines.extend(('    ' + marked(what, 'error' if 'not converted' in what else 'check'), '        ' + styled(command, 'command')))
+    lines.append(styled('  next:', 'heading'))
+    lines.extend('    ' + styled(command, 'command') for command in (f'piclas-db literature add -n {record} --compare <database.h5>', f'piclas-db literature add {raw_record}', f'piclas-db literature add {record}'))
+    return '\n'.join(lines)
 
 
 def write_table(args: argparse.Namespace, paper: StoreEntry, table: Table, output: pathlib.Path) -> None:

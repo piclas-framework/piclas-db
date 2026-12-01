@@ -125,7 +125,11 @@ def reaction_part(words: list[Word]) -> tuple[str, str, list[Word]]:
         words = [Word(first[glued.end() :], words[0].x0, words[0].x1, words[0].top, words[0].bottom), *words[1:]]
     whole = next((i for i, word in enumerate(words) if re.search(rf'\S\s*[{ARROWS}]\s*\S', word.text)), None)
     if whole is not None:  # the reaction in one word (a cell of a scanned table, or set without spaces): the words after it are values
-        return label, split_reaction_text(words[whole].text), words[whole + 1 :]
+        text, end = words[whole].text, whole + 1
+        while end < len(words) and not numeric(words[end].text) and (words[end].text.startswith('+') or text.endswith(('+', '→'))):
+            text += words[end].text  # continued in the next word: 'N+N→N+2' '+e−' (Park 2001, Gökçen 2007, reaction 24)
+            end += 1
+        return label, split_reaction_text(text), words[end:]
     reaction: list[Word] = []
     for index, word in enumerate(words):
         if numeric(word.text) and any(has_arrow(w.text) for w in reaction) and reaction[-1].text not in ('+', '→', '⇌', '↔'):
@@ -204,7 +208,8 @@ def convert_half(lines: list[list[Word]], columns: list[Column], result: Result,
             start = min((column.x0 for column in values if column.role in ('M', 'C', 'n', 'Td', 'Tx', 'formula')), default=0.0)
             label, reaction, first = '', '', {}
             continue
-        if any(has_arrow(w.text) for w in line):
+        is_reaction_line = any(has_arrow(w.text) for w in line)
+        if is_reaction_line:
             label, reaction, rest = reaction_part(line)
             first = {}
             if not rest:  # a reaction heading without values (Park 2001: the values follow per third body)
@@ -216,6 +221,8 @@ def convert_half(lines: list[list[Word]], columns: list[Column], result: Result,
         text = ' '.join(w.text for w in line if not numeric(w.text) and (w.x0 + w.x1) / 2 < start - 4)
         cells = assign([w for w in line if (w.x0 + w.x1) / 2 >= start - 4], values)
         by_role = {values[index].role: cell for index, cell in cells.items()}
+        if not is_reaction_line and not any(numeric(by_role.get(role, '')) for role in ('C', 'formula')):
+            continue  # no rate below a reaction: a page number, footnote or sentence under the table (Laux, Johnston), not a third-body row
         for role in ('n', 'Td', 'Tx'):
             by_role.setdefault(role, first.get(role, ''))
         if not first:

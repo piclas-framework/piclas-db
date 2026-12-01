@@ -163,6 +163,14 @@ def test_build_reactions_from_rate_tables(tmp_path: pathlib.Path, monkeypatch: p
     assert 'valid: literature/test-2008/rates (p. 3, table 2): 7 rows' in out and '(dry run, nothing stored)' in out
     assert '= Tx2+M_Tx+M+Tx#1' in out and '≠ Tx2+Qq_TxQq+Tx#1' not in out and 'T_d' in out
     assert 'Legend:' in out and 'a value that differs' in out and 'Tx is not compared' in out
+    from piclas_db.readers import read_database  # noqa: PLC0415
+
+    built = read_database(str(tmp_path / 'out.h5'))
+    rows = rates.read_rate_table((record_file.parent / str(yaml.safe_load(record_file.read_text())['data'])).read_text())
+    _, all_lines, _ = rates.preview(rows, 'cm^3/(mol s)', built)
+    _, model_lines, counts = rates.preview(rows, 'cm^3/(mol s)', built, 'NoSuchModel')
+    assert any(line[-1].startswith('=') for line in all_lines) and counts['same'] == 0  # another model: nothing of it compared
+    assert all(line[-1].startswith('– not in NoSuchModel (in: ') or line[-1] == '–' for line in model_lines)
     assert 'row(s) with the same values' in out and len(rates.stored_tables(Store(tmp_path / 'store'))) == 1
     assert main(['literature', 'add', '-n', str(record_file), '--compare', str(tmp_path / 'out.h5'), '--color', 'always']) == 0
     out = capsys.readouterr().out
@@ -204,9 +212,54 @@ def test_compare_readings(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[
     (tmp_path / 'c.csv').write_text(second.replace('7.0e21', '7.0e22') + '2,Tx + Qq -> TxQq+ + e-,,5.3^12,0,31900,T\n')
     (tmp_path / 'd.csv').write_text(first)
     assert main(['literature', 'compare', str(tmp_path / 'a.csv'), str(tmp_path / 'd.csv')]) == 0
-    assert '4 row(s) agree, 0 difference(s) (the two readings agree)' in capsys.readouterr().out
+    assert '4 row(s) agree, the two readings agree' in capsys.readouterr().out
     assert main(['literature', 'compare', str(tmp_path / 'a.csv'), str(tmp_path / 'b.csv')]) == 1
     out = capsys.readouterr().out
     assert '3 row(s) agree, 1 difference(s)' in out and 'only in the first:  Tx + Qq -> TxQq+ + e- (row 2)' in out
     assert main(['literature', 'compare', str(tmp_path / 'a.csv'), str(tmp_path / 'c.csv')]) == 1
-    assert 'differs:            Tx2 + M -> Tx + Tx + M [Tx2]: C 7e+21 vs. 7e+22' in capsys.readouterr().out  # the exponent read differently
+    out = capsys.readouterr().out
+    assert 'differs:            Tx2 + M -> Tx + Tx + M [Tx2]: C 7e+21 vs. 7e+22' in out  # the exponent read differently
+    assert 'literature row <the record (.extraction.yaml) of the first reading> set 1@Tx2 C=7e+22' in out  # the command for either outcome
+    assert 'second reading wrong in row 1 (C 7e+21 vs. 7e+22)' in out and 'literature compare' in out.splitlines()[-1]
+
+
+def test_row_and_note(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """literature row (add, set, delete, keep) and literature note: changes checked, reasons in the record's notes"""
+    from piclas_db.rate_edit import edit_rows  # noqa: PLC0415
+
+    record = {'format': 'piclas-db extraction record', 'format_version': 1, 'name': 'rates', 'data': 'rates.csv', 'rate_table': True, 'notes': []}
+    (tmp_path / 'rates.extraction.yaml').write_text(yaml.safe_dump(record))
+    (tmp_path / 'rates.csv').write_text(
+        '# converted\nrow,reaction,third_body,C,n,Td,Tx\n1,N2 + M -> N + N + M,molecules,1.0e-8,-1.6,113200,T\n2,O2 + e- -> O + O + e-,,1.0e-9,0,59400,T\n'
+        "# not converted: 3: digit groups '77 2000' irregular (misprint?)\n"
+    )
+    path = str(tmp_path / 'rates.extraction.yaml')
+    assert main(['literature', 'row', path, 'add', '3,O + NO+ -> O2 + N+,,1.66e-18,0.5,77200,T', '--note', 'row 3: printed "77 2000"']) == 0
+    text = (tmp_path / 'rates.csv').read_text()
+    assert '3,O + NO+ -> O2 + N+,,1.66e-18,0.5,77200,T' in text and '# not converted: 3' not in text and text.startswith('# converted')
+    assert main(['literature', 'row', path, 'set', '2', 'n=-0.5', 'Td=59500', '--note', 'row 2: read again']) == 0
+    assert '2,O2 + e- -> O + O + e-,,1.0e-9,-0.5,59500,T' in (tmp_path / 'rates.csv').read_text()
+    assert main(['literature', 'row', path, 'set', '2', 'reaction=O2 + e- -> O + e-']) == 0
+    assert 'not balanced' in capsys.readouterr().out  # written (misprints may be kept), but flagged
+    assert main(['literature', 'row', path, 'set', '2', 'reaction=O2 + e- -> O + O + e-']) == 0
+    assert main(['literature', 'row', path, 'add', '4,X;;,,1,0,0,T']) == 1  # unreadable: nothing written
+    assert main(['literature', 'row', path, 'set', '9', 'n=1']) == 1 and main(['literature', 'row', path, 'set', '2', 'bogus=1']) == 1
+    assert main(['literature', 'row', path, 'keep', '1', '3']) == 0
+    assert edit_rows(tmp_path / 'rates.extraction.yaml', 'delete', ['3'])[0].startswith('deleted  3,')
+    assert '\n3,' not in (tmp_path / 'rates.csv').read_text() and '\n1,' in (tmp_path / 'rates.csv').read_text()
+    assert main(['literature', 'note', path, 'M taken as molecules']) == 0
+    notes = yaml.safe_load((tmp_path / 'rates.extraction.yaml').read_text())['notes']
+    assert notes == ['row 3: printed "77 2000"', 'row 2: read again', 'M taken as molecules']
+
+
+def test_row_of_a_block(tmp_path: pathlib.Path) -> None:
+    """ROW@SPECIES: one third body of a block, also out of a grouped row ("N2, O2, NO"), changed or deleted alone"""
+    from piclas_db.rate_edit import edit_rows  # noqa: PLC0415
+
+    record = {'format': 'piclas-db extraction record', 'format_version': 1, 'name': 'rates', 'data': 'rates.csv', 'rate_table': True, 'notes': []}
+    (tmp_path / 'r.extraction.yaml').write_text(yaml.safe_dump(record))
+    (tmp_path / 'rates.csv').write_text('row,reaction,third_body,C,n,Td,Tx\n1,N2 + M -> N + N + M,"N, O",3.0^22,-1.6,113200,Ta\n1,N2 + M -> N + N + M,"N2, O2, NO",7.0^21,-1.6,113200,Ta\n')
+    edit_rows(tmp_path / 'r.extraction.yaml', 'set', ['1@O2', 'C=7.0^22'])
+    edit_rows(tmp_path / 'r.extraction.yaml', 'delete', ['1@O'])
+    rows = (tmp_path / 'rates.csv').read_text().splitlines()[1:]
+    assert rows == ['1,N2 + M -> N + N + M,N,3.0^22,-1.6,113200,Ta', '1,N2 + M -> N + N + M,"N2, NO",7.0^21,-1.6,113200,Ta', '1,N2 + M -> N + N + M,O2,7.0^22,-1.6,113200,Ta']

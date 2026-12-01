@@ -64,7 +64,7 @@ def test_command_defaults(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatc
     assert main(['literature', 'review', 'test-2008/data', '--approve']) == 0  # reviewer from the configuration
     capsys.readouterr()
     assert main(['literature', 'list']) == 0
-    assert 'review approved' in capsys.readouterr().out
+    assert '✓ approved' in capsys.readouterr().out
     entry = next(e for e in Store(tmp_path / 'store').entries() if e.meta['kind'] == 'extraction')
     assert entry.meta['extraction']['review']['reviewer'] == 'Configured Reviewer'
     assert main(['literature', 'review', 'test-2008/data', '--reject', '--reviewer', 'Command Line']) == 0  # command line first

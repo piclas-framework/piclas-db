@@ -91,17 +91,19 @@ def build_parser() -> argparse.ArgumentParser:
         elif name == 'literature':
             sub.add_argument(
                 'action',
-                choices=['template', 'add', 'review', 'list', 'compare', 'want', 'wanted', 'unwant'],
-                help='template: files to enter data; add: store an extraction; review: approve or reject; list; compare: two readings of one table (double entry); want: put a paper on the wanted list; wanted: show it; unwant: remove an entry',
+                choices=['template', 'add', 'review', 'list', 'compare', 'row', 'note', 'want', 'wanted', 'unwant'],
+                help='template: files to enter data; add: store an extraction; review: approve or reject; list; compare: two readings of one table (double entry); row: add, change, delete or keep rows of a rate table; note: add a note to a record; want: put a paper on the wanted list; wanted: show it; unwant: remove an entry',
             )
-            sub.add_argument('arguments', nargs='*', help='template: PAPER NAME; add: RECORD.yaml; review: PAPER/NAME[@SHA]; compare: FIRST SECOND; want, unwant: KEY')
+            sub.add_argument(
+                'arguments', nargs='*', help='template: PAPER NAME; add: RECORD.yaml; review: PAPER/NAME[@SHA]; compare: FIRST SECOND; row: RECORD add|set|delete|keep ...; note: RECORD TEXT; want, unwant: KEY'
+            )
             sub.add_argument('--reference', help='want: citation of the wanted paper')
             sub.add_argument('-n', '--dry-run', action='store_true', help='add: check the record and show the rows as understood, store nothing')
             sub.add_argument('--color', choices=['auto', 'always', 'never'], default=None, help='colors: auto (on a terminal, default), always (also into a pipe), never')
             sub.add_argument('--compare', metavar='DATABASE', help='add -n of a rate table: compare every row with the reactions of this database')
             sub.add_argument('--doi', help='want: DOI of the wanted paper (its import then removes the entry)')
             sub.add_argument('--needed-for', help='want: what the paper is needed for')
-            sub.add_argument('--note', help='want: a note, e.g. a failed download attempt (added to earlier notes)')
+            sub.add_argument('--note', help='want: a note, e.g. a failed download attempt (added to earlier notes); row: the reason of the change, added to the record\'s notes')
             sub.add_argument('--page', help='template: page in the PDF (and the printed page label, e.g. "14 (926)")')
             sub.add_argument('--table', help='template: table number')
             sub.add_argument('--figure', help='template: figure number')
@@ -122,6 +124,7 @@ def build_parser() -> argparse.ArgumentParser:
             sub.add_argument('--page', help='page of the PDF (1-based); for tables also ranges such as 14-15 (continued tables)')
             sub.add_argument('--redo', metavar='PAPER/DATASET[@SHA]', help='run a stored extraction again with this version and compare it with the stored one')
             sub.add_argument('--table', help='extract table <number> (e.g. 12) instead of a figure')
+            sub.add_argument('--color', choices=['auto', 'always', 'never'], default=None, help='colors: auto (on a terminal, default), always (also into a pipe), never')
             sub.add_argument('--rates', nargs='?', const='', metavar='TOPIC', help='with --table of a reaction table: also convert it into a rate table <table>-rates[-TOPIC] (e.g. air, mars)')
             sub.add_argument('--rate-unit', help='with --rates: unit of the rate coefficients if the caption does not give it (e.g. "cm^3/(mol s)")')
             sub.add_argument('--chemistry-model', help='with --rates: suffix of the chemistry models that cite the paper (e.g. Farbar2008)')

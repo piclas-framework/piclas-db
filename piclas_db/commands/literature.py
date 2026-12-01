@@ -15,6 +15,8 @@
 # ----------------------------------------------------------------------------------------------------------------------------------
 import argparse
 import pathlib
+import re
+import shutil
 from typing import Optional
 
 # ----------------------------------------------------------------------------------------------------------------------------------
@@ -27,6 +29,8 @@ import yaml
 # ----------------------------------------------------------------------------------------------------------------------------------
 from piclas_db import config, wanted
 from piclas_db.git import GitError
+from piclas_db.rate_edit import add_note, edit_rows
+from piclas_db.common.table import paint, use_color
 from piclas_db.literature import LiteratureError, load_record, add_extraction, check_extraction, extractions, find_extraction, papers, review, template
 from piclas_db.sources.identify import slug
 from piclas_db.store import Store, StoreEntry
@@ -70,6 +74,71 @@ def kind_of(record: dict) -> str:
     return 'data series'
 
 
+REVIEW = {'approved': ('✓ approved', 'green'), 'pending': ('! pending', 'yellow'), 'rejected': ('✗ rejected', 'red')}
+
+
+def literature_table(store: Store, keys: list[str]) -> list[str]:
+    """literature list: one bordered table, a line per paper (key, DOI and citation) followed by its extractions (page, table, kind,
+    rows, method, review status in color); a summary line below. With keys: only those papers."""
+    from piclas_db.common.style import styled  # noqa: PLC0415
+    from piclas_db.common.table import Row, render, use_color  # noqa: PLC0415
+
+    known = papers(store)
+    missing = [key for key in keys if key not in known]
+    if missing:
+        raise LiteratureError(f'not in the store: {", ".join(missing)} (piclas-db literature list shows all papers)')
+    stored = sorted(extractions(store), key=lambda e: str(e.meta.get('dataset')))
+    rows: list[Row] = []
+    counts = {'approved': 0, 'pending': 0, 'rejected': 0}
+    shown = 0
+    for name, paper in sorted(known.items()):
+        if keys and name not in keys:
+            continue
+        shown += 1
+        kind = 'book scan' if paper.path.suffix.lower() in ('.djvu', '.djv') else 'paper'
+        citation = '  '.join(str(value) for value in (paper.meta.get('doi'), paper.meta.get('reference')) if value)
+        rows.append(Row([name, '', '', kind, '', '', '', citation], colors=['bold', None, None, 'dim', None, None, None, None]))
+        for entry in stored:
+            if not str(entry.meta.get('dataset', '')).startswith(name + '/'):
+                continue
+            record = entry.meta.get('extraction') or {}
+            source = record.get('source') or {}
+            status = str((record.get('review') or {}).get('status') or 'pending')
+            counts[status] = counts.get(status, 0) + 1
+            mark, color = REVIEW.get(status, (status, None))
+            rows.append(
+                Row(
+                    [
+                        '  ' + str(entry.meta.get('dataset', '')).partition('/')[2] + f'@{str(entry.meta.get("sha256"))[:8]}',
+                        str(source.get('page') or '?'),
+                        ', '.join(f'{label} {source[label]}' for label in ('table', 'figure', 'equation') if source.get(label)),
+                        kind_of(record),
+                        str((record.get('result') or {}).get('rows') or ''),
+                        str(record.get('method') or ''),
+                        mark,
+                        '',
+                    ],
+                    colors=[None, None, None, 'dim' if record.get('raw_table') else None, None, 'dim', color, None],
+                )
+            )
+    header = ['Paper / extraction', 'Page', 'Table', 'Kind', 'Rows', 'Method', 'Review', 'DOI and citation']
+    # one line per entry: the citation is cut to the width the terminal leaves (the whole one: piclas-db store, or the record)
+    width = shutil.get_terminal_size((160, 24)).columns
+    others = sum(max([len(header[index]), *(len(row.cells[index]) for row in rows)]) for index in range(len(header) - 1))
+    room = max(width - others - 3 * len(header) - 1, 24)
+    for row in rows:
+        if len(row.cells[-1]) > room:
+            row.cells[-1] = row.cells[-1][: room - 1] + '…'
+    lines = render(header, rows, shrinkable=[7, 3, 0], align_right=(4,), color=use_color())
+    total = sum(counts.values())
+    summary = f'{shown} paper(s), {total} extraction(s): ' + ', '.join(styled(f'{counts[status]} {REVIEW[status][0][2:]}', role) for status, role in (('approved', 'ok'), ('pending', 'check'), ('rejected', 'error')))
+    wanted_count = len(wanted.load(store))
+    lines.append(summary + (f'; {wanted_count} paper(s) wanted (piclas-db literature wanted)' if wanted_count else ''))
+    if counts['pending']:
+        lines.append(styled('  review: ', 'quiet') + styled('piclas-db literature review PAPER/NAME --approve --reviewer "Name" --notes "..."', 'command'))
+    return lines
+
+
 def extraction_line(entry: StoreEntry) -> str:
     """One line of literature list: name, page (PDF page, printed page in brackets as recorded), table or figure, kind, rows, method,
     review status"""
@@ -96,28 +165,94 @@ def reading(path: pathlib.Path) -> tuple[str, dict]:
 
 
 def compare_tables(first: pathlib.Path, second: pathlib.Path) -> int:
-    """literature compare: two readings of one table (double entry), row by row per third body; exit code 1 if they differ"""
+    """literature compare: two readings of one table (double entry), row by row per third body; for every difference the commands
+    that resolve it, whichever reading the page shows to be wrong; exit code 1 if they differ"""
     from piclas_db import rates  # noqa: PLC0415
+    from piclas_db.common.style import marked, styled  # noqa: PLC0415
 
     (text_a, record_a), (text_b, record_b) = reading(first), reading(second)
-    same, differences = rates.compare_readings(text_a, text_b)
-    print(f'first:  {first}')
-    print(f'second: {second}')
-    for label, path in (('unit of C', ('columns', 'rate', 'unit')), ('chemistry model', ('quantity', 'assignment', 'chemistry_model'))):
+    same, differences = rates.compare_details(text_a, text_b)
+    record = str(first) if record_a else '<the record (.extraction.yaml) of the first reading>'
+    print(styled('first:  ', 'quiet') + str(first))
+    print(styled('second: ', 'quiet') + str(second))
+    problems: list[tuple[str, str, list[tuple[str, str]]]] = []  # (role, what, [(when, command)])
+    for label, path, field in (('unit of C', ('columns', 'rate', 'unit'), 'columns.rate.unit'), ('chemistry model', ('quantity', 'assignment', 'chemistry_model'), 'quantity.assignment.chemistry_model')):
         values = []
-        for record in (record_a, record_b):
-            value = record
+        for content in (record_a, record_b):
+            value = content
             for key in path:
                 value = (value or {}).get(key) if isinstance(value, dict) else None
             values.append(value)
         if record_a and record_b and values[0] != values[1]:
-            differences.insert(0, f'records differ:     {label} {values[0]} vs. {values[1]}')
-    print(f'{same} row(s) agree, {len(differences)} difference(s)' + (':' if differences else ' (the two readings agree)'))
-    for line in differences:
-        print('  ' + line)
-    if differences:
-        print('Look up every difference on the page: one of the two readings is wrong there, or a decision (misprint) differs.')
-    return 1 if differences else 0
+            problems.append(('error', f'records differ: {label} {values[0]} vs. {values[1]}', [('the first is wrong', f'set {field} in {first} (a field of the record, edited in the file)')]))
+
+    def column_body(row: object, body: str) -> str:
+        """The third body as the table's column has it: empty where the reaction names the partner itself (Laux: NO + O2 -> N + O + O2)"""
+        species = re.split(r'\s*\+\s*|\s*->\s*', str(getattr(row, 'reaction', '')))
+        return '' if body in species and not {'M', 'A'} & set(species) else body  # with M or A the third body is in its column
+
+    def selector(row: object, body: str) -> str:
+        label, body = str(getattr(row, 'row', '?')), column_body(row, body)
+        return f'{label}@{body}' if body else label  # one row of a third-body block
+
+    for difference in differences:
+        if difference.kind == 'differs' and difference.first and difference.second:
+            values = ' '.join(f'{name}={value}' for name, _, value in difference.fields)
+            what = ', '.join(f'{name} {u} vs. {v}' for name, u, v in difference.fields)
+            problems.append(
+                (
+                    'error',
+                    difference.text(),
+                    [
+                        (
+                            'your reading is wrong',
+                            f'piclas-db literature row {record} set {selector(difference.first, difference.body)} {values} --note "row {difference.first.row}: corrected after the double entry ({what})"',
+                        ),
+                        ('the second is wrong', f'piclas-db literature note {record} "second reading wrong in row {difference.first.row} ({what}); the page shows the first"'),
+                    ],
+                )
+            )
+        elif difference.kind == 'first' and difference.first:
+            problems.append(
+                (
+                    'check',
+                    difference.text(),
+                    [
+                        ('not on the page', f'piclas-db literature row {record} delete {selector(difference.first, difference.body)} --note "row {difference.first.row}: not in the table (double entry)"'),
+                        ('the second missed it', f'piclas-db literature note {record} "second reading misses row {difference.first.row}{" [" + difference.body + "]" if difference.body else ""}"'),
+                    ],
+                )
+            )
+        elif difference.kind == 'second' and difference.second:
+            row = difference.second
+            body = column_body(row, difference.body)
+            line = f'{row.row},{row.reaction},{f"{body}" if "," not in body else chr(34) + body + chr(34)},{row.C:.6g},{row.n!r},{row.Td:g},{row.Tx}'
+            problems.append(
+                (
+                    'check',
+                    difference.text(),
+                    [
+                        ('your reading missed it', f'piclas-db literature row {record} add "{line}" --note "row {row.row}: added after the double entry"'),
+                        ('not on the page', f'piclas-db literature note {record} "second reading has a row {row.row}{" [" + difference.body + "]" if difference.body else ""} that is not in the table"'),
+                    ],
+                )
+            )
+    if not problems:
+        print(marked(f'{same} row(s) agree, the two readings agree', 'ok'))
+        if record_a:
+            print(styled('  next:', 'heading'))
+            print('    ' + styled(f'piclas-db literature note {first} "compared with the second reading {second} (literature compare): agree"', 'command'))
+            print('    ' + styled(f'piclas-db literature add -n {first} --compare <database.h5>', 'command'))
+        return 0
+    print(marked(f'{same} row(s) agree, {len(problems)} difference(s)', 'error'))
+    print(styled('  Look each one up on the page: one of the two readings is wrong there, or a decision (misprint) differs. Then:', 'heading'))
+    for role, what, commands in problems:
+        print('    ' + marked(what, role))
+        for when, command in commands:
+            print(styled(f'        {when}: ', 'quiet') + styled(command, 'command'))
+    print(styled('  then compare again:', 'heading'))
+    print('    ' + styled(f'piclas-db literature compare {first} {second}', 'command'))
+    return 1
 
 
 def legend(color: bool) -> list[str]:
@@ -131,7 +266,9 @@ def legend(color: bool) -> list[str]:
         f'           {paint("yellow", "yellow", color)}  the row (label, reaction, third body), to find it',
         f'           {paint("green", "green", color)}   a value (C, n, T_d) that matches the database',
         f'           {paint("red", "red", color)}     a value that differs',
-        f'  {paint("–", "dim", color)}        no such reaction in the database (e.g. recombinations, computed by PICLas from the forward rate)',
+        f'  {paint("–", "dim", color)}        no such reaction in the database, or not in the record\'s chemistry model (e.g. recombinations and the',
+        '           reverse of exchange reactions, which PICLas computes from the forward rate); "in:" names the models that have it',
+        '  With a chemistry model in the record, only that model\'s reactions are compared.',
         '  Tx is not compared (the database has no controlling temperature); C in PICLas units (m^3/s per molecule).',
     ]
 
@@ -155,7 +292,7 @@ def check_only(store: Store, record_path: pathlib.Path, compare: Optional[str]) 
         from piclas_db.readers import read_database  # noqa: PLC0415
 
         database = read_database(compare)
-    header, lines, counts = rates.preview(rate_rows, unit, database)
+    header, lines, counts = rates.preview(rate_rows, unit, database, model)
     print(
         f'valid: literature/{paper}/{name} (p. {(record.get("source") or {}).get("page")}, table {(record.get("source") or {}).get("table")}): {len(rate_rows)} rows, {len({str(row.key) for row in rate_rows})} reactions, C in {unit} -> m^3/s per molecule, chemistry model {model or "(none)"} (dry run, nothing stored)'
     )
@@ -176,7 +313,7 @@ def check_only(store: Store, record_path: pathlib.Path, compare: Optional[str]) 
     print('\n'.join(render(header, rows, shrinkable=[1, len(header) - 1] if database else [1], color=color)))
     if database is not None:
         summary = [paint(f'{counts["same"]} row(s) with the same values (=)', 'green', color), paint(f'{counts["differs"]} with other values (≠)', 'red', color)]
-        print(f'{compare}: ' + ', '.join(summary) + f', {counts["absent"]} reaction(s) not in the database (–)')
+        print(f'{compare}: ' + ', '.join(summary) + f', {counts["absent"]} reaction(s) not in the database{" model " + str(model) if model else ""} (–)')
         print('\n'.join(legend(color)))
     print(f'Store it with: piclas-db literature add {record_path}')
     return 0
@@ -220,6 +357,19 @@ def run(args: argparse.Namespace) -> int:
             record_file.write_text(yaml.safe_dump(record, sort_keys=False, allow_unicode=True, width=1000))
             print(f'Enter the values in {data_file}, complete {record_file} (units, created.by, quantity, accuracy), then:')
             print(f'  piclas-db literature add {record_file}')
+        elif args.action == 'note':
+            if len(args.arguments) != 2:
+                raise LiteratureError('usage: piclas-db literature note RECORD.yaml "TEXT"')
+            add_note(pathlib.Path(args.arguments[0]), args.arguments[1])
+            print(paint(f'note added to {args.arguments[0]}: ', 'green', use_color()) + args.arguments[1])
+        elif args.action == 'row':
+            if len(args.arguments) < 3:
+                raise LiteratureError('usage: piclas-db literature row RECORD.yaml add "ROW,reaction,third body,C,n,Td,Tx" | set ROW FIELD=VALUE ... | delete ROW ... | keep ROW ... [--note "why"]')
+            from piclas_db.common.style import marked, styled  # noqa: PLC0415
+
+            for line in edit_rows(pathlib.Path(args.arguments[0]), args.arguments[1], args.arguments[2:], args.note):
+                print('  ' + (marked(line.removeprefix('warning  '), 'check') if line.startswith('warning') else line))
+            print('  ' + marked('checked and written', 'ok') + '; next: ' + styled(f'piclas-db literature add -n {args.arguments[0]}', 'command'))
         elif args.action == 'compare':
             if len(args.arguments) != 2:
                 raise LiteratureError('usage: piclas-db literature compare FIRST SECOND (two readings of one table: rate tables or their records)')
@@ -258,11 +408,7 @@ def run(args: argparse.Namespace) -> int:
             entries = wanted.load(store)
             print('\n'.join(wanted.describe(entries)) if entries else 'No papers wanted')
         else:
-            for name, paper in sorted(papers(store).items()):
-                print(f'{name:24s} {paper.meta.get("doi") or ""}  {paper.meta.get("reference") or ""}')
-                for entry in sorted(extractions(store), key=lambda e: str(e.meta.get('dataset'))):
-                    if str(entry.meta.get('dataset', '')).startswith(name + '/'):
-                        print('  ' + extraction_line(entry))
+            print('\n'.join(literature_table(store, args.arguments)))
     except (LiteratureError, GitError, config.ConfigError, wanted.WantedError) as e:
         print(f'ERROR: {e}')
         return 1

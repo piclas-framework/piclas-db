@@ -537,14 +537,25 @@ def spec_yaml(spec: ReactionSpec) -> dict[str, object]:
 # ----------------------------------------------------------------------------------------------------------------------------------
 # Preview of a rate table before it is stored (literature add -n), optionally compared with a database
 # ----------------------------------------------------------------------------------------------------------------------------------
-def database_matches(database: Database, row: RateRow, unit: str) -> tuple[list[str], Optional[tuple[str, list[str]]]]:
+def model_names(attributes: dict) -> list[str]:
+    """Names of the chemistry models of a reaction (ChemistryModel: [[name, non-reactive species], ...])"""
+    return [str(model[0]) if isinstance(model, list) else str(model) for model in as_list(attributes.get('ChemistryModel'))]
+
+
+def in_model(attributes: dict, model: Optional[str]) -> bool:
+    """A reaction of a chemistry model: its name ends with the record's model ('Air_5Spec_8Reac_Laux1995' for 'Laux1995')"""
+    return model is None or any(name == model or name.endswith('_' + model) for name in model_names(attributes))
+
+
+def database_matches(database: Database, row: RateRow, unit: str, model: Optional[str] = None) -> tuple[list[str], Optional[tuple[str, list[str]]]]:
     """Reactions of a database with the same reactants and products and the same C, n and T_d as a table row; else the closest one
-    (by C) with its differences"""
+    (by C) with its differences. With a chemistry model: only the reactions of that model (a model that stores only the forward
+    direction of an exchange reaction is not compared with another paper's reverse reaction)"""
     same_values: list[str] = []
     closest: Optional[tuple[float, str, list[str]]] = None
     for name, reaction in database.reactions.items():
         attributes = reaction.attributes
-        if 'Arrhenius-Prefactor' not in attributes:
+        if 'Arrhenius-Prefactor' not in attributes or not in_model(attributes, model):
             continue
         key, _ = canonical([str(s) for s in as_list(attributes.get('Reactants'))], [str(s) for s in as_list(attributes.get('Products'))])
         if key != row.key:
@@ -565,16 +576,31 @@ def differing_fields(differences: list[str]) -> set[str]:
     return {text.split(' ', 1)[0] for text in differences}
 
 
-def preview(rows: list[RateRow], unit: str, database: Optional[Database] = None) -> tuple[list[str], list[list[str]], dict[str, int]]:
+def other_models(database: Database, row: RateRow) -> list[str]:
+    """Chemistry models of the database that have a reaction with the row's reactants and products (with other values)"""
+    found: list[str] = []
+    for reaction in database.reactions.values():
+        attributes = reaction.attributes
+        if 'Arrhenius-Prefactor' in attributes:
+            key, _ = canonical([str(s) for s in as_list(attributes.get('Reactants'))], [str(s) for s in as_list(attributes.get('Products'))])
+            if key == row.key:
+                for name in model_names(attributes):
+                    if name.rsplit('_', 1)[-1] not in found:  # Mars_11Spec_27Reac_Johnston2014 and Mars_17Spec_42Reac_Johnston2014: once
+                        found.append(name.rsplit('_', 1)[-1])
+    return found
+
+
+def preview(rows: list[RateRow], unit: str, database: Optional[Database] = None, model: Optional[str] = None) -> tuple[list[str], list[list[str]], dict[str, int]]:
     """Header and lines of the rows as understood (reaction, third bodies, C converted to PICLas units, n, T_d, Tx) and, with a
-    database, the reactions with the same values or the closest one; counts of rows found, differing and not in the database"""
+    database, the reactions with the same values or the closest one (of the record's chemistry model only, if it has one); counts of
+    rows found, differing and not in the database (or not in the model)"""
     header = ['Row', 'Reaction', 'Third body', 'C (PICLas)', 'n', 'T_d', 'Tx']
     counts = {'same': 0, 'differs': 0, 'absent': 0}
     lines = []
     for row in rows:
         line = [row.row, str(row.key), ', '.join(row.third_bodies), f'{row.prefactor(unit):.4g}', f'{row.n:g}', f'{row.Td:g}', row.Tx]
         if database is not None:
-            found, closest = database_matches(database, row, unit)
+            found, closest = database_matches(database, row, unit, model)
             if found:
                 line.append('= ' + ', '.join(found))
                 counts['same'] += 1
@@ -582,11 +608,12 @@ def preview(rows: list[RateRow], unit: str, database: Optional[Database] = None)
                 line.append(f'≠ {closest[0]}: ' + '; '.join(closest[1]))
                 counts['differs'] += 1
             else:
-                line.append('–')
+                others = other_models(database, row) if model else []
+                line.append('–' + (f' not in {model} (in: {", ".join(others)})' if others else ''))
                 counts['absent'] += 1
         lines.append(line)
     if database is not None:
-        header.append('In the database (= same values, ≠ closest, – no such reaction)')
+        header.append(f'In the database{f" (model {model})" if model else ""} (= same values, ≠ closest, – no such reaction)')
     return header, lines, counts
 
 
@@ -759,9 +786,27 @@ def expanded_rows(text: str) -> dict[tuple[str, str], list[RateRow]]:
     return result
 
 
-def compare_readings(first: str, second: str) -> tuple[int, list[str]]:
-    """Two readings of one table, row by row (per third body): the number of rows that agree, and the differences in words: a
-    reaction and third body in one reading only, or the values (C, n, T_d, Tx) that differ"""
+@dataclass
+class Difference:
+    kind: str  # differs, first (only in the first reading), second (only in the second)
+    where: str  # the reaction as written, with the third body
+    body: str  # the single third body ('' without)
+    first: Optional[RateRow]
+    second: Optional[RateRow]
+    fields: list[tuple[str, str, str]]  # (field, first, second) for 'differs': C, n, Td, Tx
+
+    def text(self) -> str:
+        if self.kind == 'first':
+            return f'only in the first:  {self.where} (row {self.first.row if self.first else "?"})'
+        if self.kind == 'second':
+            return f'only in the second: {self.where} (row {self.second.row if self.second else "?"})'
+        names = {'Td': 'T_d'}
+        return f'differs:            {self.where}: ' + ', '.join(f'{names.get(name, name)} {u} vs. {v}' for name, u, v in self.fields)
+
+
+def compare_details(first: str, second: str) -> tuple[int, list[Difference]]:
+    """Two readings of one table, row by row (per third body): the number of rows that agree, and the differences: a reaction and
+    third body in one reading only, or the values (C, n, T_d, Tx) that differ"""
     a, b = expanded_rows(first), expanded_rows(second)
     same, differences = 0, []
     for key in sorted(set(a) | set(b)):
@@ -769,15 +814,21 @@ def compare_readings(first: str, second: str) -> tuple[int, list[str]]:
         written = (a.get(key) or b[key])[0].reaction  # as written in the table, to look it up on the page
         where = written + (f' [{body}]' if body else '')
         if key not in b:
-            differences.append(f'only in the first:  {where} (row {a[key][0].row})')
+            differences.append(Difference('first', where, body, a[key][0], None, []))
             continue
         if key not in a:
-            differences.append(f'only in the second: {where} (row {b[key][0].row})')
+            differences.append(Difference('second', where, body, None, b[key][0], []))
             continue
         x, y = a[key][0], b[key][0]
-        fields = [f'{name} {u} vs. {v}' for name, u, v in (('C', f'{x.C:.4g}', f'{y.C:.4g}'), ('n', f'{x.n:g}', f'{y.n:g}'), ('T_d', f'{x.Td:g}', f'{y.Td:g}'), ('Tx', x.Tx, y.Tx)) if u != v]
+        fields = [(name, u, v) for name, u, v in (('C', f'{x.C:.4g}', f'{y.C:.4g}'), ('n', f'{x.n:g}', f'{y.n:g}'), ('Td', f'{x.Td:g}', f'{y.Td:g}'), ('Tx', x.Tx, y.Tx)) if u != v]
         if fields:
-            differences.append(f'differs:            {where}: ' + ', '.join(fields))
+            differences.append(Difference('differs', where, body, x, y, fields))
         else:
             same += 1
     return same, differences
+
+
+def compare_readings(first: str, second: str) -> tuple[int, list[str]]:
+    """compare_details in words"""
+    same, differences = compare_details(first, second)
+    return same, [difference.text() for difference in differences]

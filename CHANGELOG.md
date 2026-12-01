@@ -3,6 +3,40 @@
 piclas-db starts with version 0.1.0. The minor version (0.x.0) is incremented with each development step until the tool is
 feature complete, which will be released as version 1.0.0. The version is defined in `pyproject.toml` only.
 
+## 0.67.0
+
+* `literature list`: one bordered table, a line per paper (key, DOI and citation cut to the terminal's width; DjVu books as
+  `book scan`) followed by its extractions (page, table, kind, rows, method, review status: green approved, yellow pending, red
+  rejected); a colored summary with the counts and the review command when something is pending; `literature list KEY ...` shows
+  only those papers
+
+## 0.66.1
+
+* `literature add -n --compare`: with a chemistry model in the record, only that model's reactions are compared; a row the model
+  does not have is `– not in <model> (in: <other models>)` instead of a difference with another paper's values (Laux 1995 rows 17,
+  18: the reverse exchange reactions, which PICLas computes from the forward rate)
+
+## 0.66.0
+
+* `literature compare`: colored (green agree, red differing values, yellow a row in one reading only) and, for every difference,
+  the command for either outcome: correct the first reading (`literature row ... set/add/delete`, pre-filled with the second's
+  values) or record that the second is wrong (`literature note`); when the readings agree, the note for the double entry and the
+  next check
+* `literature row`: `ROW@SPECIES` selects the row of one third body (`set 1@O2 C=7.0^22`, `delete 1@O`); a row listing several
+  species is split so that only that one changes
+
+## 0.65.0
+
+* `literature row RECORD add|set|delete|keep ... [--note]` and `literature note RECORD TEXT`: corrections of a rate table and its record
+  by command; written only if the table stays readable; a row that does not balance is flagged; the reason goes into the notes
+* `extract --rates` output: marks and colors, and for each item to check the command that corrects it (pre-filled with the
+  reaction where it could be read); the record keeps facts and decisions, the to-dos stay in the output
+* A color scheme for the whole tool (`piclas_db/common/style.py`, documented in `docs/configuration.md`): green ok, yellow check,
+  red error, cyan commands, bold headings, gray details; `--color` for `extract` too
+* Column tables: lines below a table (page numbers, sentences) are no longer taken as third-body rows (false "not converted" rows
+  in Laux 1995 and Johnston 2014); a reaction set in two words (`N+N→N+2` `+e−`, reaction 24 of Park 2001 and Gökçen 2007) is read
+  whole again
+
 ## 0.64.1
 
 * `extract --table`: a data table printed in two halves side by side (repeated header) is read as one table, the right half

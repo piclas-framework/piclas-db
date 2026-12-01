@@ -43,7 +43,8 @@ the paper, the mixture, how it was made (`method`), and notes on every decision.
 ## 3. A table with a text layer: Farbar 2008
 
 **Extract.** One command reads the table and writes two pairs of files: the raw copy (the table as printed) and the rate table
-converted from it:
+converted from it. The output is colored (green ✓ done, yellow ! to check, red ✗ not converted, cyan the commands to run; see
+`docs/configuration.md`, Colors):
 
 ```bash
 mkdir -p ~/work/rates && cd ~/work/rates
@@ -54,25 +55,38 @@ piclas-db extract farbar-2008 --page 9 --table 2 --rates air --chemistry-model F
 table 2 (pages 9, text): 47 rows, 3 columns -> farbar-2008/table2-raw.csv
   caption: Table 2: Reaction rate coefficients in m3/molecule/s.
   raw copy: farbar-2008/table2-raw.extraction.yaml
-  rate table: 46 row(s) converted -> farbar-2008/table2-rates-air.csv, record farbar-2008/table2-rates-air.extraction.yaml
-    unit of C: m^3/(molecule s); chemistry model: Farbar2008
-    check: A taken as atoms: check the paper
-    check: M taken as molecules: check the paper
-    check: not converted: 15F: digit groups '77 2000' irregular (misprint?) in '1.660×10^−18T0.500exp(-77 2000/T)'
+  rate table table2-rates-air
+    ✓ 46 row(s) converted  -> farbar-2008/table2-rates-air.csv
+    ✓ unit of C: m^3/(molecule s)
+    ✓ chemistry model: Farbar2008
+  to check, on the page, and the command for each correction:
+    ! A taken as atoms, M taken as molecules (the paper does not list the species)
+        piclas-db literature note farbar-2008/table2-rates-air.extraction.yaml "M taken as molecules, A as atoms (...)"
+    ✗ row 15F: digit groups '77 2000' irregular (misprint?) in '1.660×10^−18T0.500exp(-77 2000/T)' (not converted)
+        piclas-db literature row farbar-2008/table2-rates-air.extraction.yaml add "15F,O + NO+ -> O2 + N+,,<C>,<n>,<T_d>,T" --note "..."
+  next:
+    piclas-db literature add -n farbar-2008/table2-rates-air.extraction.yaml --compare <database.h5>
+    ...
 ```
 
-**Correct what is listed,** each with a note in the record:
+**Correct what is listed.** The output gives a command for each item; fill in what the page says, and the reason goes into the
+record's notes with the change:
 
-* row 15F: the paper prints "77 2000"; the value is 77,200 K. Add the row by hand:
-  `15F,O + NO+ -> O2 + N+,,1.66e-18,0.5,77200,T`
-* M and A: Farbar's table does not list the species; molecules and atoms is the reading of the DSMC code the paper describes
-  (keep, with a note)
+* row 15F: the paper prints "77 2000"; the value is 77,200 K. Add the row:
 
-```yaml
-notes:
-- 'row 15F: printed "77 2000", entered as 77200'
-- M taken as molecules, A as atoms (DSMC classes; the paper lists no species)
-```
+  ```bash
+  piclas-db literature row farbar-2008/table2-rates-air.extraction.yaml add "15F,O + NO+ -> O2 + N+,,1.66e-18,0.5,77200,T" \
+    --note 'row 15F: printed "77 2000", entered as 77200'
+  ```
+
+* M and A: Farbar's table does not list the species; molecules and atoms is the reading of the DSMC code the paper describes:
+
+  ```bash
+  piclas-db literature note farbar-2008/table2-rates-air.extraction.yaml "M taken as molecules, A as atoms (DSMC classes; the paper lists no species)"
+  ```
+
+`literature row` also changes (`set ROW FIELD=VALUE`), deletes (`delete ROW`) or keeps (`keep ROW ...`) rows; it writes only if the
+table stays readable.
 
 **Check without storing.** Every row as piclas-db understands it, and, with a database, each row looked up among its reactions:
 
@@ -147,14 +161,21 @@ piclas-db literature compare park-1993/first/table2-rates-air.extraction.yaml pa
 ```
 
 ```
-47 row(s) agree, 2 difference(s):
-  differs:            N2 + M -> N + N + M [O2]: C 7e+21 vs. 7e+22
-  only in the second: O2 + M -> O + O + M [NO+] (row 12)
-Look up every difference on the page: one of the two readings is wrong there, or a decision (misprint) differs.
+✗ 47 row(s) agree, 2 difference(s)
+  Look each one up on the page: one of the two readings is wrong there, or a decision (misprint) differs. Then:
+    ✗ differs:            N2 + M -> N + N + M [O2]: C 7e+21 vs. 7e+22
+        your reading is wrong: piclas-db literature row park-1993/first/table2-rates-air.extraction.yaml set 1@O2 C=7e+22 --note "..."
+        the second is wrong: piclas-db literature note park-1993/first/table2-rates-air.extraction.yaml "second reading wrong in row 1 ..."
+    ! only in the second: O2 + M -> O + O + M [NO+] (row 2)
+        your reading missed it: piclas-db literature row park-1993/first/table2-rates-air.extraction.yaml add "2,O2 + M -> O + O + M,NO+,2.0e+21,-1.5,59500,Ta" --note "..."
+        not on the page: piclas-db literature note park-1993/first/table2-rates-air.extraction.yaml "second reading has a row 2 [NO+] ..."
+  then compare again:
+    piclas-db literature compare park-1993/first/table2-rates-air.extraction.yaml park-1993/second/table2-rates-air.extraction.yaml
 ```
 
-For every line, look at the page and correct the reading that is wrong; run `compare` again until it says
-`the two readings agree`. Then one of the two is the table to store. Add a note on how it was made:
+For every difference, look at the page and run the command for what you find there: the first reading is corrected
+(`literature row`, `1@O2` is the O2 row of reaction 1 only) or the second recorded as wrong (`literature note`). Run `compare` again
+until it says `the two readings agree`. Then one of the two is the table to store. Add a note on how it was made:
 
 ```yaml
 method: manual
