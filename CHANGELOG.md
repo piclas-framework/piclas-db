@@ -3,6 +3,11 @@
 piclas-db starts with version 0.1.0. The minor version (0.x.0) is incremented with each development step until the tool is
 feature complete, which will be released as version 1.0.0. The version is defined in `pyproject.toml` only.
 
+## 0.67.1
+
+* `literature add -n --compare` without a chemistry model in the record: `=` names the models that take the paper's values
+  (`= N2+C_CN+N#2 (Johnston2014, Park1994)`); `≠` is gray (another paper's reaction, other values expected), not red
+
 ## 0.67.0
 
 * `literature list`: one bordered table, a line per paper (key, DOI and citation cut to the terminal's width; DjVu books as

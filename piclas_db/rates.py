@@ -576,6 +576,16 @@ def differing_fields(differences: list[str]) -> set[str]:
     return {text.split(' ', 1)[0] for text in differences}
 
 
+def short_models(database: Database, names: list[str]) -> list[str]:
+    """The chemistry models of some reactions, by their paper part ('Air_11Spec_43Reac_Farbar2008' -> 'Farbar2008'), each once"""
+    found: list[str] = []
+    for name in names:
+        for model in model_names(database.reactions[name].attributes):
+            if model.rsplit('_', 1)[-1] not in found:
+                found.append(model.rsplit('_', 1)[-1])
+    return found
+
+
 def other_models(database: Database, row: RateRow) -> list[str]:
     """Chemistry models of the database that have a reaction with the row's reactants and products (with other values)"""
     found: list[str] = []
@@ -602,7 +612,8 @@ def preview(rows: list[RateRow], unit: str, database: Optional[Database] = None,
         if database is not None:
             found, closest = database_matches(database, row, unit, model)
             if found:
-                line.append('= ' + ', '.join(found))
+                models = [] if model else short_models(database, found)  # without a model of its own: which models take these values
+                line.append('= ' + ', '.join(found) + (f' ({", ".join(models)})' if models else ''))
                 counts['same'] += 1
             elif closest:
                 line.append(f'≠ {closest[0]}: ' + '; '.join(closest[1]))

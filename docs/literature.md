@@ -354,7 +354,9 @@ converted to PICLas units, n, T_d, Tx); with `--compare DATABASE.h5` each row is
 the reactions with the same values, `≠` the closest one with its differences, `–` no such reaction (e.g. recombinations, which PICLas
 computes from the forward rate). Nothing is stored. When the record names a chemistry model (`quantity.assignment.chemistry_model`), only the
 reactions of that model are compared: a model that stores only the forward direction of an exchange reaction (Laux 1995) shows the
-reverse rows of its paper as `– not in Laux1995 (in: Farbar2008)`, not as a difference with another paper's values. On a terminal, in a row with `≠` the row's name (label, reaction, third body) is yellow, and each compared value (C, n, T_d) is
+reverse rows of its paper as `– not in Laux1995 (in: Farbar2008)`, not as a difference with another paper's values. Without a
+chemistry model (a paper no model cites directly, e.g. Park 2001), all models are compared: `=` then names the models that take the
+paper's values (`= N2+C_CN+N#2 (Johnston2014, Park1994)`), and `≠` is gray, since another paper's reaction is expected to differ. On a terminal, in a row with `≠` the row's name (label, reaction, third body) is yellow, and each compared value (C, n, T_d) is
 green where it matches the database and red where it differs, so only the differing values stand out; `=` is green, `–` gray
 (`--color always|never`).
 

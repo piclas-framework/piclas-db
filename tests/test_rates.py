@@ -170,6 +170,7 @@ def test_build_reactions_from_rate_tables(tmp_path: pathlib.Path, monkeypatch: p
     _, all_lines, _ = rates.preview(rows, 'cm^3/(mol s)', built)
     _, model_lines, counts = rates.preview(rows, 'cm^3/(mol s)', built, 'NoSuchModel')
     assert any(line[-1].startswith('=') for line in all_lines) and counts['same'] == 0  # another model: nothing of it compared
+    assert all(line[-1].endswith(')') for line in all_lines if line[-1].startswith('='))  # no model of its own: = names the models
     assert all(line[-1].startswith('– not in NoSuchModel (in: ') or line[-1] == '–' for line in model_lines)
     assert 'row(s) with the same values' in out and len(rates.stored_tables(Store(tmp_path / 'store'))) == 1
     assert main(['literature', 'add', '-n', str(record_file), '--compare', str(tmp_path / 'out.h5'), '--color', 'always']) == 0

@@ -268,7 +268,8 @@ def legend(color: bool) -> list[str]:
         f'           {paint("red", "red", color)}     a value that differs',
         f'  {paint("–", "dim", color)}        no such reaction in the database, or not in the record\'s chemistry model (e.g. recombinations and the',
         '           reverse of exchange reactions, which PICLas computes from the forward rate); "in:" names the models that have it',
-        '  With a chemistry model in the record, only that model\'s reactions are compared.',
+        '  With a chemistry model in the record, only that model\'s reactions are compared. Without one (a paper no model cites',
+        '  directly), all models are: `=` then names the models that take the paper\'s values, and `≠` (gray) is another paper\'s reaction.',
         '  Tx is not compared (the database has no controlling temperature); C in PICLas units (m^3/s per molecule).',
     ]
 
@@ -303,7 +304,9 @@ def check_only(store: Store, record_path: pathlib.Path, compare: Optional[str]) 
     for line in lines:
         mark = MARKS.get(line[-1][:1]) if database is not None else None
         colors: list[Optional[str]] = [None] * (len(line) - 1) + [mark]
-        if mark == 'red':  # other values: the row's name yellow (to find it), each compared value green if it matches, red if not
+        if mark == 'red' and not model:  # no model of its own: the closest reaction is another paper's, other values are expected
+            colors = [None] * (len(line) - 1) + ['dim']
+        elif mark == 'red':  # other values: the row's name yellow (to find it), each compared value green if it matches, red if not
             wrong = rates.differing_fields(line[-1].split(': ', 1)[1].split('; ')) if ': ' in line[-1] else set(compared)
             for index in range(compared['C']):
                 colors[index] = 'yellow'
@@ -312,7 +315,8 @@ def check_only(store: Store, record_path: pathlib.Path, compare: Optional[str]) 
         rows.append(Row(line, colors=colors))
     print('\n'.join(render(header, rows, shrinkable=[1, len(header) - 1] if database else [1], color=color)))
     if database is not None:
-        summary = [paint(f'{counts["same"]} row(s) with the same values (=)', 'green', color), paint(f'{counts["differs"]} with other values (≠)', 'red', color)]
+        others = f'{counts["differs"]} with other papers\' values (≠, gray: no chemistry model in the record)' if not model else f'{counts["differs"]} with other values (≠)'
+        summary = [paint(f'{counts["same"]} row(s) with the same values (=)', 'green', color), paint(others, 'dim' if not model else 'red', color)]
         print(f'{compare}: ' + ', '.join(summary) + f', {counts["absent"]} reaction(s) not in the database{" model " + str(model) if model else ""} (–)')
         print('\n'.join(legend(color)))
     print(f'Store it with: piclas-db literature add {record_path}')
