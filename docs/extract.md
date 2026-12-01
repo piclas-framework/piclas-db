@@ -117,6 +117,9 @@ as the classes `molecules` and `atoms`), C, n and T_d from the printed coefficie
 record, which points to the raw copy (`derived_from`). Rows that cannot be read (misprints such as `77 2000`, species such as
 `Fe(OH)2`, other formula shapes) and a third body on one side only are listed and left as comments for you to enter:
 
+When only some rows of a table are used (Plane et al. 2015: R18 and R19 of 31 iron reactions), `--rows R18,R19` converts and checks
+only those; the record notes it, and the other rows produce no messages.
+
 ```bash
 piclas-db extract farbar-2008 --page 9 --table 2 --rates air --chemistry-model Farbar2008 -o work/
 # -> work/table2-raw.csv + .extraction.yaml, work/table2-rates-air.csv + .extraction.yaml

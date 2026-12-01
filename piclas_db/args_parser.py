@@ -126,6 +126,7 @@ def build_parser() -> argparse.ArgumentParser:
             sub.add_argument('--table', help='extract table <number> (e.g. 12) instead of a figure')
             sub.add_argument('--color', choices=['auto', 'always', 'never'], default=None, help='colors: auto (on a terminal, default), always (also into a pipe), never')
             sub.add_argument('--rates', nargs='?', const='', metavar='TOPIC', help='with --table of a reaction table: also convert it into a rate table <table>-rates[-TOPIC] (e.g. air, mars)')
+            sub.add_argument('--rows', help='with --rates: only these rows of the table, by their label (e.g. R18,R19): the others are neither converted nor checked')
             sub.add_argument('--rate-unit', help='with --rates: unit of the rate coefficients if the caption does not give it (e.g. "cm^3/(mol s)")')
             sub.add_argument('--chemistry-model', help='with --rates: suffix of the chemistry models that cite the paper (e.g. Farbar2008)')
             sub.add_argument('--columns', help='with --rates: roles of table columns by header ("Ta=Tx,Tr=Td"), or for a scan (--ocr) from left to right ("reaction,M,Tx,C,n,Td,skip")')

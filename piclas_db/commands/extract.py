@@ -71,7 +71,7 @@ def pairs(text: Optional[str], separator: str) -> Optional[list[tuple[float, flo
 COMMAND_OPTIONS = (
     'page', 'frame', 'figure', 'name', 'table', 'ocr', 'raster', 'symbol_radius', 'frame_box', 'x_points', 'y_points', 'seeds',
     'x_labels', 'y_labels', 'x_scale', 'y_scale', 'x_unit', 'x_quantity', 'mass_amu', 'target_mass_amu', 'energy_frame', 'y_unit', 'by',
-    'rates', 'rate_unit', 'chemistry_model', 'glyphs', 'columns',
+    'rates', 'rate_unit', 'chemistry_model', 'glyphs', 'columns', 'rows',
 )  # fmt: skip
 
 
@@ -218,6 +218,15 @@ def write_reaction_table(args: argparse.Namespace, paper: StoreEntry, table: Tab
         print(f'  store the raw copy with: piclas-db literature add {raw_record}')
         return
     converted, problems = done or rates.convert_table(table.header, table.rows)
+    wanted_rows = [label.strip() for label in (args.rows or '').split(',') if label.strip()]
+    if wanted_rows:  # only these rows: the others are neither converted nor checked
+        found = {row.row for row in converted} | {problem.split(':', 1)[0] for problem in problems}
+        missing = [label for label in wanted_rows if label not in found]
+        if missing:
+            natural = sorted(found, key=lambda label: [int(part) if part.isdigit() else part for part in re.split(r'(\d+)', label)])
+            raise ExtractError(f'row(s) {", ".join(missing)} not in table {table.number} (its rows: {", ".join(natural)})')
+        converted = [row for row in converted if row.row in wanted_rows]
+        problems = [problem for problem in problems if problem.split(':', 1)[0] in wanted_rows]
     rates_name = f'{name}-rates' + (f'-{slug(args.rates)}' if args.rates else '')
     (output / f'{rates_name}.csv').write_text(rates.rate_csv(converted, problems), encoding='utf-8')
     unit = args.rate_unit or rates.printed_unit(' '.join([table.caption, *table.header]))
@@ -234,6 +243,8 @@ def write_reaction_table(args: argparse.Namespace, paper: StoreEntry, table: Tab
     if table.source == 'ocr':
         notes.insert(0, 'read by OCR from a scan: species and exponents are often misread; check every row against the page, or enter the table by hand')
     notes.append('controlling temperature not printed: entered as T (change Tx where the paper says otherwise)')
+    if wanted_rows:
+        notes.append(f'only rows {", ".join(wanted_rows)} of table {table.number} entered (--rows); the other rows are not used')
     record['notes'] = notes
     rates_record = output / f'{rates_name}.extraction.yaml'
     rates_record.write_text(yaml.safe_dump(record, sort_keys=False, allow_unicode=True, width=1000))

@@ -3,6 +3,12 @@
 piclas-db starts with version 0.1.0. The minor version (0.x.0) is incremented with each development step until the tool is
 feature complete, which will be released as version 1.0.0. The version is defined in `pyproject.toml` only.
 
+## 0.68.0
+
+* `extract --rates --rows R18,R19`: only these rows of a table are converted and checked, the record notes it (Plane et al. 2015:
+  2 of 31 reactions, before 19 "not converted" messages for rows nobody needs); an unknown row label is an error naming the
+  table's rows
+
 ## 0.67.6
 
 * `literature add -n`: ends with `next: store it` and the commands in the command color: the raw copy first if it lies next to

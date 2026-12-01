@@ -397,3 +397,17 @@ def test_options_for_unbalanced_rows(tmp_path: pathlib.Path) -> None:
     assert 'a) keep as printed' in report and 'b) correct it' in report and 'c) leave it out' in report
     assert 'literature note' in report and 'set 25 "reaction=' in report and 'delete 25 --note' in report
     assert 'shows "–" (no such reaction) in the last column of row 25' in report and '--compare <database.h5>' in report
+
+
+def test_rates_for_some_rows(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """extract --rates --rows: only the rows asked for are converted and checked; the record says so; an unknown row is an error"""
+    monkeypatch.setenv('PICLAS_DB_STORE', str(tmp_path / 'store'))
+    reaction_paper(tmp_path / 'reactions.pdf')
+    assert main(['import', str(tmp_path / 'reactions.pdf'), '--literature', 'test-2008', '--doi', '10.0000/test', '--reference', 'A. Author, J. Test 1, 1 (2008)']) == 0
+    work = tmp_path / 'work'
+    assert main(['extract', 'test-2008', '--page', '1', '--table', '2', '--rates', 'air', '--rows', '1M,2F', '-o', str(work), '--by', 'tester']) == 0
+    assert '2 row(s) converted' in capsys.readouterr().out
+    rows = [line.split(',')[0] for line in (work / 'table2-rates-air.csv').read_text().splitlines() if line and not line.startswith(('#', 'row'))]
+    assert rows == ['1M', '2F'] and 'only rows 1M, 2F of table 2 entered' in (work / 'table2-rates-air.extraction.yaml').read_text()
+    assert main(['extract', 'test-2008', '--page', '1', '--table', '2', '--rates', 'air', '--rows', '1M,9X', '-o', str(tmp_path / 'w2'), '--by', 'tester']) == 1
+    assert 'row(s) 9X not in table 2 (its rows: 1M, 1MB, 2F)' in capsys.readouterr().out
