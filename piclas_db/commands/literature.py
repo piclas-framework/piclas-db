@@ -168,7 +168,8 @@ def compare_tables(first: pathlib.Path, second: pathlib.Path) -> int:
     """literature compare: two readings of one table (double entry), row by row per third body; for every difference the commands
     that resolve it, whichever reading the page shows to be wrong; exit code 1 if they differ"""
     from piclas_db import rates  # noqa: PLC0415
-    from piclas_db.common.style import marked, styled  # noqa: PLC0415
+    from piclas_db.common.style import MARKS, ROLES, marked, styled  # noqa: PLC0415
+    from piclas_db.common.table import HIGHLIGHT, paint_marked  # noqa: PLC0415
 
     (text_a, record_a), (text_b, record_b) = reading(first), reading(second)
     same, differences = rates.compare_details(text_a, text_b)
@@ -247,7 +248,7 @@ def compare_tables(first: pathlib.Path, second: pathlib.Path) -> int:
     print(marked(f'{same} row(s) agree, {len(problems)} difference(s)', 'error'))
     print(styled('  Look each one up on the page: one of the two readings is wrong there, or a decision (misprint) differs. Then:', 'heading'))
     for role, what, commands in problems:
-        print('    ' + marked(what, role))
+        print('    ' + (paint_marked(f'{MARKS[role]} {what}', ROLES[role], HIGHLIGHT, use_color()) if role == 'error' else marked(what, role)))
         for when, command in commands:
             print(styled(f'        {when}: ', 'quiet') + styled(command, 'command'))
     print(styled('  then compare again:', 'heading'))
@@ -270,20 +271,35 @@ def legend(color: bool) -> list[str]:
         '           reverse of exchange reactions, which PICLas computes from the forward rate); "in:" names the models that have it',
         '  With a chemistry model in the record, only that model\'s reactions are compared. Without one (a paper no model cites',
         '  directly), all models are: `=` then names the models that take the paper\'s values, and `≠` (gray) is another paper\'s reaction.',
-        '  Tx is not compared (the database has no controlling temperature); C in PICLas units (m^3/s per molecule).',
+        '  Tx is not compared (the database has no controlling temperature). C twice: as in the paper (its unit in the header, to find',
+        '  it on the page) and converted to PICLas units (m^3/s per molecule, m^6/s for three-body reactions), which is compared.',
     ]
+
+
+def store_hint(record_path: pathlib.Path, record: dict) -> list[str]:
+    """The commands to store what the dry run checked: the raw copy first if it lies next to the record (derived_from), the record,
+    then push (colors: common/style.py)"""
+    from piclas_db.common.style import styled  # noqa: PLC0415
+
+    commands = []
+    raw = str(record.get('derived_from') or '').rpartition('/')[2].partition('@')[0]
+    if raw and (record_path.parent / f'{raw}.extraction.yaml').exists():
+        commands.append(f'piclas-db literature add {record_path.parent / f"{raw}.extraction.yaml"}')
+    commands += [f'piclas-db literature add {record_path}', 'piclas-db push']
+    return [styled('  next: store it', 'heading')] + ['    ' + styled(command, 'command') for command in commands]
 
 
 def check_only(store: Store, record_path: pathlib.Path, compare: Optional[str]) -> int:
     """literature add -n: validate the record, show what would be stored; rate tables row by row, optionally compared with a database"""
     from piclas_db import rates  # noqa: PLC0415
-    from piclas_db.common.table import Row, paint, render, use_color  # noqa: PLC0415
+    from piclas_db.common.table import HIGHLIGHT, Row, paint, render, use_color  # noqa: PLC0415
 
     record, data_path, table = check_extraction(store, record_path)
     paper, name = record['source']['paper'], record['name']
     if not record.get('rate_table'):
         rows = len(table.energy) if not record.get('parameter_table') else record.get('result', {}).get('rows')
         print(f'valid: literature/{paper}/{name} ({rows} rows) would be stored (dry run, nothing stored)')
+        print('\n'.join(store_hint(record_path, record)))
         return 0
     unit = str(((record.get('columns') or {}).get('rate') or {}).get('unit'))
     model = ((record.get('quantity') or {}).get('assignment') or {}).get('chemistry_model')
@@ -308,18 +324,19 @@ def check_only(store: Store, record_path: pathlib.Path, compare: Optional[str]) 
             colors = [None] * (len(line) - 1) + ['dim']
         elif mark == 'red':  # other values: the row's name yellow (to find it), each compared value green if it matches, red if not
             wrong = rates.differing_fields(line[-1].split(': ', 1)[1].split('; ')) if ': ' in line[-1] else set(compared)
-            for index in range(compared['C']):
+            for index in range(compared['C'] - 1):  # the row's name, up to the paper's C
                 colors[index] = 'yellow'
             for name, index in compared.items():
                 colors[index] = 'red' if name in wrong else 'green'
-        rows.append(Row(line, colors=colors))
+            colors[compared['C'] - 1] = colors[compared['C']]  # the paper's C like the converted one
+        rows.append(Row(line, colors=colors, marks={len(line) - 1: HIGHLIGHT} if mark == 'red' and model else {}))
     print('\n'.join(render(header, rows, shrinkable=[1, len(header) - 1] if database else [1], color=color)))
     if database is not None:
         others = f'{counts["differs"]} with other papers\' values (≠, gray: no chemistry model in the record)' if not model else f'{counts["differs"]} with other values (≠)'
         summary = [paint(f'{counts["same"]} row(s) with the same values (=)', 'green', color), paint(others, 'dim' if not model else 'red', color)]
         print(f'{compare}: ' + ', '.join(summary) + f', {counts["absent"]} reaction(s) not in the database{" model " + str(model) if model else ""} (–)')
         print('\n'.join(legend(color)))
-    print(f'Store it with: piclas-db literature add {record_path}')
+    print('\n'.join(store_hint(record_path, record)))
     return 0
 
 

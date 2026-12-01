@@ -17,7 +17,9 @@ invented species (Tx, Qq) and values, no content of real papers"""
 # Standard libraries
 # ----------------------------------------------------------------------------------------------------------------------------------
 import csv
+import os
 import pathlib
+import re
 import shutil
 
 # ----------------------------------------------------------------------------------------------------------------------------------
@@ -163,6 +165,7 @@ def test_build_reactions_from_rate_tables(tmp_path: pathlib.Path, monkeypatch: p
     assert 'valid: literature/test-2008/rates (p. 3, table 2): 7 rows' in out and '(dry run, nothing stored)' in out
     assert '= Tx2+M_Tx+M+Tx#1' in out and '≠ Tx2+Qq_TxQq+Tx#1' not in out and 'T_d' in out
     assert 'Legend:' in out and 'a value that differs' in out and 'Tx is not compared' in out
+    assert '  next: store it' in out and f'piclas-db literature add {record_file}' in out and out.rstrip().endswith('piclas-db push')
     from piclas_db.readers import read_database  # noqa: PLC0415
 
     built = read_database(str(tmp_path / 'out.h5'))
@@ -187,11 +190,17 @@ def test_build_reactions_from_rate_tables(tmp_path: pathlib.Path, monkeypatch: p
         writer.writeheader()
         writer.writerows(rows)
     cells = [rows[0]['row']]
-    assert main(['literature', 'add', '-n', str(other / record_file.name), '--compare', str(tmp_path / 'out.h5'), '--color', 'always']) == 0
+    os.environ['COLUMNS'] = '250'  # a usual terminal: the comparison cell in one line
+    try:
+        assert main(['literature', 'add', '-n', str(other / record_file.name), '--compare', str(tmp_path / 'out.h5'), '--color', 'always']) == 0
+    finally:
+        del os.environ['COLUMNS']
     out = capsys.readouterr().out
     line = next(line for line in out.splitlines() if '\x1b[31m≠ ' in line)
     assert f'\x1b[33m{cells[0]}' in line and '\x1b[31m≠ ' in line  # the row's name yellow, the comparison red
-    assert line.count('\x1b[31m') == 2 and line.count('\x1b[32m') == 2  # red: the changed C and the comparison; green: n and T_d
+    # red: the changed C (as printed and converted), the comparison (in two parts around the highlighted values); green: n and T_d
+    assert line.count('\x1b[31m') == 4 and line.count('\x1b[32m') == 2
+    assert line.count('\x1b[97;41m') == 1 and re.search(r'\x1b\[97;41m[^\x1b]+ vs\. [^\x1b]+\x1b\[0m', line)  # 'X vs. Y' on red
     table.COLOR_MODE['mode'] = 'auto'
     specs, models, notes = rates.specs_from_database(db, rates.stored_tables(Store(tmp_path / 'store')))
     assert (specs['Tx2+M_Tx+M+Tx#1'].rates is not None, specs['Tx2+M_Tx+M+Tx#1'].row, specs['Tx2+M_Tx+M+Tx#1'].third_body) == (True, '1', 'molecules')

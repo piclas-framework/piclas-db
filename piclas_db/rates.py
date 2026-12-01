@@ -604,11 +604,11 @@ def preview(rows: list[RateRow], unit: str, database: Optional[Database] = None,
     """Header and lines of the rows as understood (reaction, third bodies, C converted to PICLas units, n, T_d, Tx) and, with a
     database, the reactions with the same values or the closest one (of the record's chemistry model only, if it has one); counts of
     rows found, differing and not in the database (or not in the model)"""
-    header = ['Row', 'Reaction', 'Third body', 'C (PICLas)', 'n', 'T_d', 'Tx']
+    header = ['Row', 'Reaction', 'Third body', f'C ({unit})', 'C (PICLas)', 'n', 'T_d', 'Tx']  # C as in the paper's unit, and converted
     counts = {'same': 0, 'differs': 0, 'absent': 0}
     lines = []
     for row in rows:
-        line = [row.row, str(row.key), ', '.join(row.third_bodies), f'{row.prefactor(unit):.4g}', f'{row.n:g}', f'{row.Td:g}', row.Tx]
+        line = [row.row, str(row.key), ', '.join(row.third_bodies), f'{row.C:.4g}', f'{row.prefactor(unit):.4g}', f'{row.n:g}', f'{row.Td:g}', row.Tx]
         if database is not None:
             found, closest = database_matches(database, row, unit, model)
             if found:

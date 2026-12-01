@@ -64,3 +64,11 @@ def test_table_with_empty_column() -> None:
     """A column without any text (no header, empty cells) must not break the layout (it crashed in a narrow terminal)"""
     lines = table.render(['#', '', 'File'], [table.Row(['1', '', 'Park 1990 - Nonequilibrium Hypersonic Aerothermodynamics.djvu'])], width=40)
     assert lines and all(len(line) <= 40 for line in lines)
+
+
+def test_marked_parts() -> None:
+    """Only the parts matching the pattern get the background; the rest keeps its color; without colors the text is unchanged"""
+    text = 'C 2.1e-14 vs. 1.001e-16 (209.7x); n -0.560 vs. +0.000'
+    assert table.paint_marked(text, 'red', table.HIGHLIGHT, False) == text
+    painted = table.paint_marked(text, 'red', table.HIGHLIGHT, True)
+    assert painted.count('\x1b[97;41m') == 2 and '\x1b[97;41m2.1e-14 vs. 1.001e-16\x1b[0m' in painted and '\x1b[31m (209.7x); n \x1b[0m' in painted

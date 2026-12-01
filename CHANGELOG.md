@@ -3,6 +3,32 @@
 piclas-db starts with version 0.1.0. The minor version (0.x.0) is incremented with each development step until the tool is
 feature complete, which will be released as version 1.0.0. The version is defined in `pyproject.toml` only.
 
+## 0.67.6
+
+* `literature add -n`: ends with `next: store it` and the commands in the command color: the raw copy first if it lies next to
+  the record, the record, `piclas-db push` (was a plain "Store it with: ...")
+
+## 0.67.5
+
+* The two values that differ (`X vs. Y`) are highlighted white on red in `literature add -n --compare` (rows with a chemistry
+  model) and `literature compare`; tables can mark parts of a cell (`Row.marks`, `paint_marked`); color role `alert`
+
+## 0.67.4
+
+* `literature add -n`: C also as in the paper (its unit in the column header) next to the converted C, to find the value on the
+  page; in a row with other values both are colored alike
+* `--color` applies to its own call only (it stayed in effect for later calls in the same process, e.g. in tests)
+
+## 0.67.3
+
+* `extract --rates`, option c) for an unbalanced row: the check before deleting is written out (the database comparison must show
+  `–` in the row's last column), with its command
+
+## 0.67.2
+
+* `extract --rates`: for a reaction that does not balance, the three options written out with what each does and its command:
+  a) keep as printed (`literature note`), b) correct it (`literature row ... set`), c) leave it out (`literature row ... delete`)
+
 ## 0.67.1
 
 * `literature add -n --compare` without a chemistry model in the record: `=` names the models that take the paper's values

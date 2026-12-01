@@ -263,7 +263,9 @@ def test_reaction_table_to_rate_table(tmp_path: pathlib.Path, monkeypatch: pytes
     record = yaml.safe_load((work / 'table2-rates-air.extraction.yaml').read_text())
     assert record['derived_from'].startswith('literature/test-2008/table2-raw@') and record['quantity']['mixture'] == 'air'
     assert main(['literature', 'add', '-n', str(work / 'table2-rates-air.extraction.yaml')]) == 0
-    assert 'valid: literature/test-2008/table2-rates-air (p. 1, table 2): 3 rows' in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert 'valid: literature/test-2008/table2-rates-air (p. 1, table 2): 3 rows' in out
+    assert out.index('table2-raw.extraction.yaml') < out.index('literature add ' + str(work / 'table2-rates-air.extraction.yaml'))  # the raw copy first
     assert main(['literature', 'add', str(work / 'table2-raw.extraction.yaml')]) == 0
     assert main(['literature', 'add', str(work / 'table2-rates-air.extraction.yaml')]) == 0
     capsys.readouterr()
@@ -380,3 +382,18 @@ def test_halves_side_by_side() -> None:
     assert stacked is not None and [row[0] for row in stacked.rows] == ['20.5', '21', '21.5', '93', '96']  # empty cells dropped
     assert stacked.header[1] == 'Measured cross section Q (10-16 cm2)'  # the header with the readable unit
     assert halves_stacked(Table('1', 'Table 1', [1], ['E', 'Q1', 'Q2', 'Q3'], [['1', '2', '3', '4']], 'text')) is None  # no repeated header
+
+
+def test_options_for_unbalanced_rows(tmp_path: pathlib.Path) -> None:
+    """An unbalanced row: the three options (keep, correct, leave out) written out with their commands"""
+    from piclas_db.commands.extract import rate_table_report  # noqa: PLC0415
+    from piclas_db.extract.table import Table  # noqa: PLC0415
+    from piclas_db.rates import Converted, convert_reaction  # noqa: PLC0415
+
+    reaction, body, note = convert_reaction('CH3 + CH2 ⇌ C2H2 + H')
+    row = Converted('25', reaction, body, 4.22e13, 0.0, 0.0, note)
+    table = Table('2', 'Table 2', [3], ['No', 'Reaction', 'A'], [['25', 'CH3 + CH2 ⇌ C2H2 + H', '4.22 × 10^13']], 'text')
+    report = rate_table_report(tmp_path / 't.extraction.yaml', tmp_path / 'r.extraction.yaml', table, [row], [], 'cm^3/(mol s)', 'X')
+    assert 'a) keep as printed' in report and 'b) correct it' in report and 'c) leave it out' in report
+    assert 'literature note' in report and 'set 25 "reaction=' in report and 'delete 25 --note' in report
+    assert 'shows "–" (no such reaction) in the last column of row 25' in report and '--compare <database.h5>' in report

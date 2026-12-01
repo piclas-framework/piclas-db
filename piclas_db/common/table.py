@@ -17,6 +17,7 @@ rows separated by a thin line, optional colors. Output into a file or pipe stays
 # Standard libraries
 # ----------------------------------------------------------------------------------------------------------------------------------
 import os
+import re
 import shutil
 import sys
 import textwrap
@@ -25,7 +26,8 @@ from typing import Optional
 # ==================================================================================================================================
 
 # 'dim' is gray (bright black, 90) rather than the faint attribute (2), which some terminals and color schemes do not show
-COLORS = {'red': '31', 'green': '32', 'yellow': '33', 'blue': '34', 'magenta': '35', 'cyan': '36', 'dim': '90', 'bold': '1'}
+COLORS = {'red': '31', 'green': '32', 'yellow': '33', 'blue': '34', 'magenta': '35', 'cyan': '36', 'dim': '90', 'bold': '1', 'alert': '97;41'}
+HIGHLIGHT = r'[^\s:;(]+ vs\. [^\s;)]+'  # 'X vs. Y' in a comparison: the two values that differ (alert: white on red)
 MIN_WIDTH = 8
 
 
@@ -54,10 +56,22 @@ def paint(text: str, color: Optional[str], enabled: bool) -> str:
     return f'\033[{COLORS[color]}m{text}\033[0m' if enabled and color and text else text
 
 
+def paint_marked(text: str, color: Optional[str], pattern: Optional[str], enabled: bool, mark: str = 'alert') -> str:
+    """Text in its color, the parts matching pattern in the mark color (a background), e.g. the differing values of a comparison"""
+    if not (enabled and pattern):
+        return paint(text, color, enabled)
+    out, position = '', 0
+    for match in re.finditer(pattern, text):
+        out += paint(text[position : match.start()], color, enabled) + paint(match.group(0), mark, enabled)
+        position = match.end()
+    return out + paint(text[position:], color, enabled)
+
+
 @dataclass
 class Row:
     cells: list[str]
     colors: list[Optional[str]] = field(default_factory=list)  # per cell, None: default
+    marks: dict[int, str] = field(default_factory=dict)  # per cell: a pattern whose matches get a background (paint_marked)
     group_start: bool = False  # thin separator line above this row
 
 
@@ -84,7 +98,7 @@ def render(headers: list[str], rows: list[Row], width: Optional[int] = None, shr
     def border(left: str, middle: str, right: str, line: str = '─') -> str:
         return paint(left + middle.join(line * (size + 2) for size in widths) + right, 'dim', color)
 
-    def lines_of(cells: list[str], colors: list[Optional[str]], bold: bool = False) -> list[str]:
+    def lines_of(cells: list[str], colors: list[Optional[str]], bold: bool = False, marks: Optional[dict[int, str]] = None) -> list[str]:
         wrapped = [textwrap.wrap(cell, size, break_long_words=True, break_on_hyphens=False) or [''] for cell, size in zip(cells, widths, strict=True)]
         out = []
         for line in range(max(len(parts) for parts in wrapped)):
@@ -92,7 +106,8 @@ def render(headers: list[str], rows: list[Row], width: Optional[int] = None, shr
             for index, parts in enumerate(wrapped):
                 text = parts[line] if line < len(parts) else ''
                 text = text.rjust(widths[index]) if index in align_right else text.ljust(widths[index])
-                texts.append(paint(text, 'bold' if bold else (colors[index] if index < len(colors) else None), color))
+                tint = 'bold' if bold else (colors[index] if index < len(colors) else None)
+                texts.append(paint_marked(text, tint, (marks or {}).get(index), color))
             bar = paint('│', 'dim', color)
             out.append(f'{bar} ' + f' {bar} '.join(texts) + f' {bar}')
         return out
@@ -101,6 +116,6 @@ def render(headers: list[str], rows: list[Row], width: Optional[int] = None, shr
     for number, row in enumerate(rows):
         if row.group_start and number:
             lines.append(border('├', '┼', '┤', '┄'))
-        lines += lines_of(row.cells, row.colors)
+        lines += lines_of(row.cells, row.colors, marks=row.marks)
     lines.append(border('└', '┴', '┘'))
     return lines

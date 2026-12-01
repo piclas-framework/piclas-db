@@ -255,17 +255,44 @@ def rate_table_report(rates_record: pathlib.Path, raw_record: pathlib.Path, tabl
             '    ' + (marked(f'chemistry model: {model}', 'ok') if model else marked('no chemistry model (--chemistry-model, e.g. Farbar2008; none if no model cites the paper)', 'check')),
         ]
     )
-    todo: list[tuple[str, str]] = []  # (what, command)
+    todo: list[tuple[str, list[tuple[str, str]]]] = []  # (what, [(option, command)])
     taken = sorted({str(row.note).split(':')[0] for row in converted if row.note and 'taken as' in row.note})
     if taken:
-        todo.append((', '.join(taken) + ' (the paper does not list the species)', f'piclas-db literature note {record} "M taken as molecules, A as atoms (DSMC classes; the paper lists no species)"'))
+        todo.append((', '.join(taken) + ' (the paper does not list the species)', [('', f'piclas-db literature note {record} "M taken as molecules, A as atoms (DSMC classes; the paper lists no species)"')]))
     for row in converted:
         if row.note and 'one side only' in row.note:
-            todo.append((f'row {row.row}: {row.note}', f'piclas-db literature row {record} set {row.row} "reaction=<as it should read>" --note "row {row.row}: printed ..., entered as ... (misprint)"'))
+            todo.append((f'row {row.row}: {row.note}', [('', f'piclas-db literature row {record} set {row.row} "reaction=<as it should read>" --note "row {row.row}: printed ..., entered as ... (misprint)"')]))
         elif row.note and 'not balanced' in row.note:
-            todo.append((f'row {row.row}: {row.note}', f'piclas-db literature note {record} "row {row.row}: not balanced as printed; kept as printed"   (or: literature row ... set {row.row} "reaction=...")'))
+            printed_as = row.reaction
+            imbalance = re.search(r'\(([^)]*->[^)]*)\)', str(row.note))
+            why = f' ({imbalance.group(1)})' if imbalance else ''
+            todo.append(
+                (
+                    f'row {row.row}: {row.note}',
+                    [
+                        (
+                            'a) keep as printed: the table stays as the paper prints it, the note records your decision',
+                            f'piclas-db literature note {record} "row {row.row}: {printed_as} not balanced as printed{why}; kept as printed"',
+                        ),
+                        (
+                            'b) correct it, only with a reason (another source, an obvious misprint); the note keeps the printed form',
+                            f'piclas-db literature row {record} set {row.row} "reaction=<as it should read>" --note "row {row.row}: printed {printed_as} (not balanced), entered as <...> because <...>"',
+                        ),
+                        (
+                            (
+                                f'c) leave it out: the row is deleted from the table. Only if no chemistry model needs it: check first that the\n'
+                                f'   database comparison shows "–" (no such reaction) in the last column of row {row.row}, then delete it'
+                            ),
+                            (
+                                f'piclas-db literature add -n {record} --compare <database.h5>\n'
+                                f'piclas-db literature row {record} delete {row.row} --note "row {row.row}: {printed_as} not balanced as printed; left out (no model uses it)"'
+                            ),
+                        ),
+                    ],
+                )
+            )
         elif row.note and 'OCR uncertain' in row.note:
-            todo.append((f'row {row.row}: {row.note}', f'piclas-db literature row {record} set {row.row} C=<as on the page> --note "row {row.row}: read from the page"'))
+            todo.append((f'row {row.row}: {row.note}', [('', f'piclas-db literature row {record} set {row.row} C=<as on the page> --note "row {row.row}: read from the page"')]))
     for problem in problems:
         label = problem.split(':', 1)[0]
         cells = printed.get(label)
@@ -274,11 +301,17 @@ def rate_table_report(rates_record: pathlib.Path, raw_record: pathlib.Path, tabl
         except (rates.RateError, ValueError):
             reaction = '<reaction>'
         body = '<third body>' if re.search(r'(^|\s)[MA](\s|$)', reaction) else ''  # only a reaction with M or A has one
-        todo.append((f'row {problem} (not converted)', f'piclas-db literature row {record} add "{label},{reaction},{body},<C>,<n>,<T_d>,T" --note "row {label}: printed ..., entered as ..."'))
+        todo.append((f'row {problem} (not converted)', [('', f'piclas-db literature row {record} add "{label},{reaction},{body},<C>,<n>,<T_d>,T" --note "row {label}: printed ..., entered as ..."')]))
     if todo:
         lines.append(styled('  to check, on the page, and the command for each correction:', 'heading'))
-        for what, command in todo:
-            lines.extend(('    ' + marked(what, 'error' if 'not converted' in what else 'check'), '        ' + styled(command, 'command')))
+        for what, options in todo:
+            lines.append('    ' + marked(what, 'error' if 'not converted' in what else 'check'))
+            if len(options) > 1:
+                lines.append(styled('        decide on the page, then run one of:', 'quiet'))
+            for option, commands in options:
+                texts = option.splitlines()
+                lines.extend(styled(f'        {text}' + (':' if index == len(texts) - 1 else ''), 'quiet') for index, text in enumerate(texts))
+                lines.extend(('          ' if option else '        ') + styled(command, 'command') for command in commands.splitlines())
     lines.append(styled('  next:', 'heading'))
     lines.extend('    ' + styled(command, 'command') for command in (f'piclas-db literature add -n {record} --compare <database.h5>', f'piclas-db literature add {raw_record}', f'piclas-db literature add {record}'))
     return '\n'.join(lines)

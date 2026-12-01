@@ -356,7 +356,9 @@ computes from the forward rate). Nothing is stored. When the record names a chem
 reactions of that model are compared: a model that stores only the forward direction of an exchange reaction (Laux 1995) shows the
 reverse rows of its paper as `– not in Laux1995 (in: Farbar2008)`, not as a difference with another paper's values. Without a
 chemistry model (a paper no model cites directly, e.g. Park 2001), all models are compared: `=` then names the models that take the
-paper's values (`= N2+C_CN+N#2 (Johnston2014, Park1994)`), and `≠` is gray, since another paper's reaction is expected to differ. On a terminal, in a row with `≠` the row's name (label, reaction, third body) is yellow, and each compared value (C, n, T_d) is
+paper's values (`= N2+C_CN+N#2 (Johnston2014, Park1994)`), and `≠` is gray, since another paper's reaction is expected to differ. C appears twice: as in the paper (in the unit of the record, named in the column header, so that the value can be found on the page)
+and converted to PICLas units (m^3/s per molecule, m^6/s for three-body reactions), which is what is compared. On a terminal, in a
+row with `≠` the row's name (label, reaction, third body) is yellow, and each compared value (C, n, T_d) is
 green where it matches the database and red where it differs, so only the differing values stand out; `=` is green, `–` gray
 (`--color always|never`).
 
@@ -374,6 +376,17 @@ piclas-db literature row RECORD keep R18 R19 --note "only R18 and R19 used"     
 piclas-db literature row RECORD delete 7 --note "row 7: radiative recombination, not an Arrhenius reaction"
 piclas-db literature note RECORD "M taken as molecules, A as atoms (DSMC classes; the paper lists no species)"
 ```
+
+**A reaction that does not balance** (elements or charge differ between the sides, e.g. Gökçen 2007 row 25 `CH3 + CH2 -> C2H2 + H`)
+is flagged with three options, each with its command; decide on the page:
+
+* a) **keep as printed** (`literature note`): the table stays as the paper prints it, the note records the decision; the usual
+  choice when no model uses the reaction (`add -n --compare` shows `–`), best with the probable reading in the note
+* b) **correct it** (`literature row ... set ROW "reaction=..."`): only with a reason (another source, an obvious misprint); the note
+  keeps the printed form
+* c) **leave it out** (`literature row ... delete ROW`): the row is deleted from the table; only if no chemistry model needs it.
+  Check first: `literature add -n RECORD --compare <database.h5>` must show `–` (no such reaction in the database, or not in the
+  record's model) in the last column of that row; a `=` or `≠` there means a model uses the reaction
 
 `RECORD` is the `.extraction.yaml` of the rate table. `add` takes a whole row in the table's order (`row,reaction,third_body,C,n,Td,Tx`;
 quote it); a row added for a `# not converted` comment replaces that comment. `set` and `delete` act on every row with that label (a

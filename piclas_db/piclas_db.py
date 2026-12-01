@@ -52,8 +52,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(f'ERROR: {e}')
         return 1
 
-    if getattr(args, 'color', None):
-        table.COLOR_MODE['mode'] = args.color
+    table.COLOR_MODE['mode'] = getattr(args, 'color', None) or 'auto'  # per call: a --color of an earlier call does not stay
 
     # A store that was set explicitly but does not exist (deleted, moved, unmounted, or new): commands that only read it stop with
     # instructions; commands that add data create it with a warning; fetch may clone into it

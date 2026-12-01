@@ -46,6 +46,7 @@ Output uses one color scheme in every command, so that a line can be read at a g
 | command | cyan | a command to run next | the correction commands of `extract --rates`, next steps |
 | heading | bold | the subject of a block | a table, a paper |
 | quiet | gray | details | file names, counts, table borders, papers already in the store |
+| alert | white on red | the values that differ | `2.1e-14 vs. 1.001e-16` in `literature add -n --compare` and `literature compare` |
 
 Colors appear only on a terminal and not when `NO_COLOR` is set. `--color always` (also through a pipe, e.g. `| less -R`) or
 `--color never` decide otherwise for `import`, `diff`, `extract` and `literature`; `FORCE_COLOR=1` or `CLICOLOR_FORCE=1` force them
