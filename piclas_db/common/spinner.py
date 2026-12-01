@@ -19,6 +19,7 @@ cleared before the next output line; nothing at all when stderr is not a termina
 import shutil
 import sys
 import threading
+import time
 from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Optional
@@ -26,6 +27,11 @@ from typing import Optional
 
 FRAMES = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'
 BAR = 20
+
+
+def elapsed_text(seconds: float) -> str:
+    """'42 s', '3:05 min'"""
+    return f'{seconds:.0f} s' if seconds < 60 else f'{int(seconds // 60)}:{int(seconds % 60):02d} min'
 
 
 class Progress:
@@ -66,6 +72,17 @@ class Progress:
             self._stop.set()
             self._thread.join()
             self.clear()
+
+    def show(self, done: int, text: str, started: float) -> None:
+        """The bar at 'done' finished items with the elapsed time and an estimate of the time left (for many short steps, e.g. the
+        cells of a scanned table read by OCR); nothing when stderr is not a terminal"""
+        if not self.enabled:
+            return
+        elapsed = time.monotonic() - started
+        left = elapsed / done * (self.total - done) if done else None
+        clock = f'{elapsed_text(elapsed)} elapsed' + (f', about {elapsed_text(left)} left' if left is not None else '')
+        sys.stderr.write('\r\033[K' + self.line(done, FRAMES[done % len(FRAMES)], f'{clock}  {text}'))
+        sys.stderr.flush()
 
     def clear(self) -> None:
         if self.enabled:

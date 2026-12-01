@@ -72,3 +72,18 @@ def test_marked_parts() -> None:
     assert table.paint_marked(text, 'red', table.HIGHLIGHT, False) == text
     painted = table.paint_marked(text, 'red', table.HIGHLIGHT, True)
     assert painted.count('\x1b[97;41m') == 2 and '\x1b[97;41m2.1e-14 vs. 1.001e-16\x1b[0m' in painted and '\x1b[31m (209.7x); n \x1b[0m' in painted
+
+
+def test_progress_with_time(capsys: pytest.CaptureFixture[str]) -> None:
+    """The bar with elapsed time and the time left (OCR of a scan, many cells)"""
+    from piclas_db.common.spinner import elapsed_text  # noqa: PLC0415
+    from piclas_db.commands.extract import page_text  # noqa: PLC0415
+
+    progress = Progress(10, enabled=True)
+    progress.show(4, 'OCR of the cells', time.monotonic() - 8.0)
+    err = capsys.readouterr().err
+    assert '4/10' in err and '8 s elapsed, about 12 s left' in err and 'OCR of the cells' in err
+    Progress(10, enabled=False).show(4, 'quiet', time.monotonic())
+    assert capsys.readouterr().err == ''
+    assert (elapsed_text(42), elapsed_text(185)) == ('42 s', '3:05 min')
+    assert (page_text([6, 7]), page_text([3, 5]), page_text([9])) == ('6-7', '3,5', '9')

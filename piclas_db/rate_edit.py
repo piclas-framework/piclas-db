@@ -163,3 +163,43 @@ def edit_rows(record_path: pathlib.Path, operation: str, items: list[str], note:
             if warning and 'not balanced' in warning:
                 report.append(f'warning  row {row["row"]}: {warning}')
     return report
+
+
+# fields of a record that are set by hand, by a short name
+FIELD_PATHS = {
+    'chemistry_model': ('quantity', 'assignment', 'chemistry_model'),
+    'mixture': ('quantity', 'mixture'),
+    'method': ('method',),
+    'pair': ('quantity', 'assignment', 'pair'),
+    'kind': ('quantity', 'assignment', 'kind'),
+    'key': ('quantity', 'assignment', 'key'),
+    'frame': ('columns', 'energy', 'frame'),
+}
+
+
+def set_fields(record_path: pathlib.Path, items: list[str]) -> list[str]:
+    """Fields of a record by short names: chemistry_model, mixture, method, unit (of C for a rate table, of the cross section for a
+    series), pair, kind, key, frame; returns 'field: old -> new' lines. The record must stay readable."""
+    record = load_record(record_path)
+    report = []
+    for item in items:
+        name, sep, value = item.partition('=')
+        if not sep:
+            raise LiteratureError(f'set: {item!r} is not FIELD=VALUE')
+        if name == 'unit':
+            path: tuple[str, ...] = ('columns', 'rate', 'unit') if record.get('rate_table') else ('columns', 'cross_section', 'unit')
+        elif name in FIELD_PATHS:
+            path = FIELD_PATHS[name]
+        else:
+            raise LiteratureError(f'set: unknown field {name!r} (fields: unit, {", ".join(FIELD_PATHS)})')
+        node = record
+        for key in path[:-1]:
+            if not isinstance(node.get(key), dict):
+                node[key] = {}  # missing (or empty) in the record: created
+            node = node[key]
+        old = node.get(path[-1])
+        node[path[-1]] = value or None
+        report.append(f'{".".join(path)}: {old} -> {value or None}')
+    record_path.write_text(yaml.safe_dump(record, sort_keys=False, allow_unicode=True, width=1000), encoding='utf-8')
+    load_record(record_path)  # still a record
+    return report

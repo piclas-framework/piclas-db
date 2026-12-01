@@ -3,6 +3,18 @@
 piclas-db starts with version 0.1.0. The minor version (0.x.0) is incremented with each development step until the tool is
 feature complete, which will be released as version 1.0.0. The version is defined in `pyproject.toml` only.
 
+## 0.71.0
+
+* `literature set RECORD FIELD=VALUE ...`: fields of a record by short names (chemistry_model, unit, mixture, method, pair, kind, key,
+  frame), without editing the YAML; `literature compare` suggests it for a differing unit or chemistry model
+
+## 0.70.1
+
+* Scans read cell by cell (`extract --ocr --columns ...`): a progress bar with the cells done, the elapsed time and the time left
+  (a spinner while the whole page is read); the cells are read in parallel (one Tesseract process each, up to 16 at a time,
+  as many as there are CPUs); the page-wide OCR no longer re-reads exponents the cells read anyway
+* Hints name page ranges as `--page` takes them (`6-7`, not `6, 7`)
+
 ## 0.70.0
 
 * `literature compare`: rows that differ only in how the reaction is written (a misprint corrected in one reading, the same third

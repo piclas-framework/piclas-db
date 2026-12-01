@@ -311,3 +311,24 @@ def test_reaction_written_differently(tmp_path: pathlib.Path, capsys: pytest.Cap
     assert main(['literature', 'compare', first, second]) == 0
     out = capsys.readouterr().out
     assert '✓ decided (in the notes)' in out and '4 row(s) agree, the two readings agree (with the decisions above)' in out
+
+
+def test_set_record_fields(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """literature set: the fields of a record by short names, without editing the YAML (here a fresh rate-table template)"""
+    record = {
+        'format': 'piclas-db extraction record',
+        'format_version': 1,
+        'name': 'r',
+        'data': 'r.csv',
+        'rate_table': True,
+        'columns': {'rate': {'unit': None}},
+        'quantity': {'assignment': {'chemistry_model': None}, 'mixture': None},
+    }
+    path = tmp_path / 'r.extraction.yaml'
+    path.write_text(yaml.safe_dump(record))
+    assert main(['literature', 'set', str(path), 'chemistry_model=Park1994', 'unit=cm^3/(mol s)', 'mixture=mars', 'method=manual']) == 0
+    assert 'quantity.assignment.chemistry_model: None -> Park1994' in capsys.readouterr().out
+    stored = yaml.safe_load(path.read_text())
+    assert stored['quantity']['assignment']['chemistry_model'] == 'Park1994' and stored['columns']['rate']['unit'] == 'cm^3/(mol s)'
+    assert stored['quantity']['mixture'] == 'mars' and stored['method'] == 'manual'
+    assert main(['literature', 'set', str(path), 'bogus=1']) == 1 and main(['literature', 'set', str(path), 'nothing']) == 1

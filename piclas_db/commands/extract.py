@@ -139,7 +139,7 @@ def scan_lines(path: str, pages: list[int], numbers: list[str], roles: list[str]
     caption, used = '', []
     with pdfplumber.open(path) as pdf:
         for number in pages:
-            page_lines, page_caption = reactions.scan_table_lines(pdf.pages[number - 1], numbers, roles)
+            page_lines, page_caption = reactions.scan_table_lines(pdf.pages[number - 1], numbers, roles, f'page {number} ({pages.index(number) + 1} of {len(pages)})')
             lines += page_lines if not lines else page_lines[1:]  # the header once
             caption = caption or page_caption
             used.append(number)
@@ -187,6 +187,13 @@ def halves_stacked(table: Table) -> Optional[Table]:
     return Table(table.number, table.caption, table.pages, header, rows, table.source)
 
 
+def page_text(pages: list[int]) -> str:
+    """Pages as --page takes them: '6-7' for consecutive pages, '3,5' otherwise"""
+    if len(pages) > 1 and pages == list(range(pages[0], pages[-1] + 1)):
+        return f'{pages[0]}-{pages[-1]}'
+    return ','.join(str(page) for page in pages)
+
+
 def write_reaction_table(args: argparse.Namespace, paper: StoreEntry, table: Table, output: pathlib.Path, name: str, raw_file: pathlib.Path, done: Optional[tuple[list, list[str]]] = None) -> None:
     """A reaction table: the raw copy with its record (<name>-raw), and with --rates [TOPIC] the rate table converted from it
     (<name>-rates[-TOPIC]), whose record points to the raw copy"""
@@ -195,7 +202,7 @@ def write_reaction_table(args: argparse.Namespace, paper: StoreEntry, table: Tab
     from piclas_db.store import sha256  # noqa: PLC0415
 
     paper_key = str(paper.meta.get('dataset'))
-    pages = ', '.join(str(p) for p in table.pages)
+    pages = page_text(table.pages)
     raw = template(paper, f'{name}-raw', pages, table.number, None, table.source)
     raw['created']['by'] = args.by
     raw['data'] = raw_file.name

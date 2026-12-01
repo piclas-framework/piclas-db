@@ -29,7 +29,7 @@ import yaml
 # ----------------------------------------------------------------------------------------------------------------------------------
 from piclas_db import config, wanted
 from piclas_db.git import GitError
-from piclas_db.rate_edit import add_note, edit_rows
+from piclas_db.rate_edit import add_note, edit_rows, set_fields
 from piclas_db.common.table import paint, use_color
 from piclas_db.literature import LiteratureError, load_record, add_extraction, check_extraction, extractions, find_extraction, papers, review, template
 from piclas_db.sources.identify import slug
@@ -196,7 +196,8 @@ def compare_tables(first: pathlib.Path, second: pathlib.Path) -> int:
                 value = (value or {}).get(key) if isinstance(value, dict) else None
             values.append(value)
         if record_a and record_b and values[0] != values[1]:
-            problems.append(('error', f'records differ: {label} {values[0]} vs. {values[1]}', [('the first is wrong', f'set {field} in {first} (a field of the record, edited in the file)')]))
+            short = {'columns.rate.unit': 'unit', 'quantity.assignment.chemistry_model': 'chemistry_model'}[field]
+            problems.append(('error', f'records differ: {label} {values[0]} vs. {values[1]}', [('the first is wrong', f'piclas-db literature set {first} "{short}={values[1]}"')]))
 
     def column_body(row: object, body: str) -> str:
         """The third body as the table's column has it: empty where the reaction names the partner itself (Laux: NO + O2 -> N + O + O2)"""
@@ -415,6 +416,13 @@ def run(args: argparse.Namespace) -> int:
             record_file.write_text(yaml.safe_dump(record, sort_keys=False, allow_unicode=True, width=1000))
             print(f'Enter the values in {data_file}, complete {record_file} (units, created.by, quantity, accuracy), then:')
             print(f'  piclas-db literature add {record_file}')
+        elif args.action == 'set':
+            if len(args.arguments) < 2:
+                raise LiteratureError('usage: piclas-db literature set RECORD.yaml FIELD=VALUE ... (chemistry_model, unit, mixture, method, pair, kind, key, frame)')
+            from piclas_db.common.style import marked  # noqa: PLC0415
+
+            for line in set_fields(pathlib.Path(args.arguments[0]), args.arguments[1:]):
+                print('  ' + marked(line, 'ok'))
         elif args.action == 'note':
             if len(args.arguments) != 2:
                 raise LiteratureError('usage: piclas-db literature note RECORD.yaml "TEXT"')

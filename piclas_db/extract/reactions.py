@@ -343,7 +343,7 @@ def table_lines(path: str, pages: list[int], numbers: list[str], use_ocr: bool =
 OCR_ARROW = re.compile(r'[—–\-]+[~>]+|[—–\-]*~+|=>')
 
 
-def ocr_words_with_exponents(page: Any) -> list[Word]:
+def ocr_words_with_exponents(page: Any, exponents: bool = True) -> list[Word]:
     """Words of a scanned page by OCR; a number with a printed superscript exponent (3.0²², read as '3.077' or '3.0%') gets its
     exponent from a second reading of the region above the line, enlarged and limited to digits (3.0^22); where that reading is not
     two clean digits the word is marked with '?' for the user"""
@@ -369,7 +369,7 @@ def ocr_words_with_exponents(page: Any) -> list[Word]:
         left, top, width, height = (int(fields[i]) for i in (6, 7, 8, 9))
         text = ocr_cleaned(fields[11].strip())
         mantissa = re.match(r'^(\d\.\d{1,2})(\S{1,3})$', text)
-        if mantissa and not re.fullmatch(r'\d\.\d+', text):
+        if exponents and mantissa and not re.fullmatch(r'\d\.\d+', text):
             exponent = reread(image, (left + int(width * 0.55), top - int(height * 0.2), left + width + int(height * 0.15), top + int(height * 0.6)))
             text = f'{mantissa.group(1)}^{exponent}' if exponent else f'{mantissa.group(1)}^?'
         words.append(Word(text, left / scale, (left + width) / scale, top / scale, (top + height) / scale))
@@ -467,7 +467,32 @@ def scan_reaction(text: str) -> str:
     return repaired if repaired == value else repaired + '?'
 
 
-def scan_table_lines(page: Any, numbers: list[str], roles: list[str]) -> tuple[list[list[Word]], str]:
+def read_cells(image: Any, cells: list[tuple[Column, tuple[int, int, int, int]]], label: str) -> list[str]:
+    """The text of each cell, read by Tesseract in parallel (one process per cell, as many at a time as there are CPUs), with a
+    progress bar on stderr: cells done, elapsed time and the time left"""
+    import os  # noqa: PLC0415
+    import time  # noqa: PLC0415
+    from concurrent.futures import ThreadPoolExecutor, as_completed  # noqa: PLC0415
+
+    from piclas_db.common.spinner import Progress  # noqa: PLC0415
+
+    def read(cell: tuple[Column, tuple[int, int, int, int]]) -> str:
+        column, box = cell
+        return scan_coefficient(image, box) if column.role == 'C' else ocr_cell(image, box, column.role)
+
+    texts = [''] * len(cells)
+    progress = Progress(len(cells))
+    started = time.monotonic()
+    with ThreadPoolExecutor(max_workers=max(1, min(16, os.cpu_count() or 1))) as pool:
+        futures = {pool.submit(read, cell): index for index, cell in enumerate(cells)}
+        for done, future in enumerate(as_completed(futures), start=1):
+            texts[futures[future]] = future.result()
+            progress.show(done, f'OCR of the cells, {label}', started)
+    progress.clear()
+    return texts
+
+
+def scan_table_lines(page: Any, numbers: list[str], roles: list[str], label: str = '') -> tuple[list[list[Word]], str]:
     """Lines of a scanned reaction table, read cell by cell: the header line (column positions) and the rows below it, each cell as
     one word at its column's centre; 'roles' gives the role of each header column from left to right (reaction, M, Tx, C, n, Td, skip)"""
     from piclas_db.extract.table import ExtractError, find_captions, lines_of  # noqa: PLC0415
@@ -475,7 +500,10 @@ def scan_table_lines(page: Any, numbers: list[str], roles: list[str]) -> tuple[l
     resolution = 600
     scale = resolution / 72
     image = page.to_image(resolution=resolution).original.convert('L')
-    words = ocr_words_with_exponents(page)
+    from piclas_db.common.spinner import Progress  # noqa: PLC0415
+
+    with Progress(1).step(0, f'OCR of the whole page, {label}: finding the table and its rows'):
+        words = ocr_words_with_exponents(page, exponents=False)  # only to find the table and its rows: the cells are read again below
     page_lines = lines_of(words)
     found = find_captions(words, numbers[0])
     caption_text = found[0][1] if found else ''
@@ -502,17 +530,26 @@ def scan_table_lines(page: Any, numbers: list[str], roles: list[str]) -> tuple[l
             high = (centres[index] + centres[index + 1]) / 2
         bounds.append((low, high))
     lines = [[Word(CANONICAL[column.role], column.x0, column.x1, header[0].top, header[0].bottom) for column in columns]]
+    # the cells to read: (line, column, box); then read in parallel (each is a Tesseract process), with a progress bar
+    rows: list[tuple[float, float, list[tuple[Column, tuple[int, int, int, int]]]]] = []
     for line in page_lines[header_index + 1 :]:
         if any(re.match(r'^(TABLE|Table)$', w.text) for w in line):
             break  # the next table
         top, bottom = min(w.top for w in line), max(w.bottom for w in line)
         pad = 0.35 * (bottom - top)
+        boxes = [
+            (column, (int(max(low, 0) * scale), int((top - pad) * scale), int(min(high, float(page.width)) * scale), int((bottom + pad) * scale)))
+            for column, (low, high) in zip(columns, bounds, strict=True)
+            if column.role != 'skip' and any(low <= (w.x0 + w.x1) / 2 < high for w in line)
+        ]
+        rows.append((top, bottom, boxes))
+    texts = read_cells(image, [cell for _, _, boxes in rows for cell in boxes], label)
+    position = 0
+    for top, bottom, boxes in rows:
         cells = []
-        for column, (low, high) in zip(columns, bounds, strict=True):
-            if column.role == 'skip' or not any(low <= (w.x0 + w.x1) / 2 < high for w in line):
-                continue
-            box = (int(max(low, 0) * scale), int((top - pad) * scale), int(min(high, float(page.width)) * scale), int((bottom + pad) * scale))
-            text = scan_coefficient(image, box) if column.role == 'C' else ocr_cell(image, box, column.role)
+        for column, _ in boxes:
+            text = texts[position]
+            position += 1
             if column.role == 'reaction':
                 text = scan_reaction(text)
             elif column.role == 'M' and text:

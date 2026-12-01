@@ -391,6 +391,17 @@ is flagged with three options, each with its command; decide on the page:
   Check first: `literature add -n RECORD --compare <database.h5>` must show `–` (no such reaction in the database, or not in the
   record's model) in the last column of that row; a `=` or `≠` there means a model uses the reaction
 
+**Fields of the record** (chemistry model, unit, mixture, method, and for series the assignment and energy frame) are set by command
+as well:
+
+```bash
+piclas-db literature set RECORD chemistry_model=Park1994 "unit=cm^3/(mol s)" mixture=mars method=manual
+piclas-db literature set RECORD pair=XeIon1-electron kind=REACTION key=XeIon2-electron-electron "unit=1e-16 cm^2"
+```
+
+`unit` is the unit of C for a rate table and of the cross section for a series; `frame` the energy frame of a series (`lab`,
+`collision`).
+
 `RECORD` is the `.extraction.yaml` of the rate table. `add` takes a whole row in the table's order (`row,reaction,third_body,C,n,Td,Tx`;
 quote it); a row added for a `# not converted` comment replaces that comment. `set` and `delete` act on every row with that label (a
 third-body block of Park's tables shares one label), or with `ROW@SPECIES` on the row of one third body only (`set 1@O2 C=7.0^22`;
