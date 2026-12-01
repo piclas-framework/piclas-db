@@ -166,6 +166,12 @@ def test_build_reactions_from_rate_tables(tmp_path: pathlib.Path, monkeypatch: p
     assert '= Tx2+M_Tx+M+Tx#1' in out and '≠ Tx2+Qq_TxQq+Tx#1' not in out and 'T_d' in out
     assert 'Legend:' in out and 'a value that differs' in out and 'Tx is not compared' in out
     assert '  next: store it' in out and f'piclas-db literature add {record_file}' in out and out.rstrip().endswith('piclas-db push')
+    elsewhere = tmp_path / 'elsewhere'  # a model the database does not have: all its models compared
+    shutil.copytree(record_file.parent, elsewhere)
+    assert main(['literature', 'set', str(elsewhere / record_file.name), 'chemistry_model=Paper1990']) == 0
+    assert main(['literature', 'add', '-n', str(elsewhere / record_file.name), '--compare', str(tmp_path / 'out.h5')]) == 0
+    out = capsys.readouterr().out
+    assert 'no chemistry model Paper1990 in' in out and '= Tx2+M_Tx+M+Tx#1' in out  # found among all models
     from piclas_db.readers import read_database  # noqa: PLC0415
 
     built = read_database(str(tmp_path / 'out.h5'))

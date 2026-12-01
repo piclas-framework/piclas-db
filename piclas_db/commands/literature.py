@@ -347,7 +347,12 @@ def check_only(store: Store, record_path: pathlib.Path, compare: Optional[str]) 
         from piclas_db.readers import read_database  # noqa: PLC0415
 
         database = read_database(compare)
-    header, lines, counts = rates.preview(rate_rows, unit, database, model)
+    compared_model = model
+    if database is not None and model and not any(rates.in_model(reaction.attributes, model) for reaction in database.reactions.values()):
+        # the record names a model the database does not have (Park 1990): its values may still be in other models, so all are compared
+        print(paint(f'no chemistry model {model} in {compare}: all its models compared (= names the models with these values)', 'yellow', use_color()))
+        compared_model = None
+    header, lines, counts = rates.preview(rate_rows, unit, database, compared_model)
     print(
         f'valid: literature/{paper}/{name} (p. {(record.get("source") or {}).get("page")}, table {(record.get("source") or {}).get("table")}): {len(rate_rows)} rows, {len({str(row.key) for row in rate_rows})} reactions, C in {unit} -> m^3/s per molecule, chemistry model {model or "(none)"} (dry run, nothing stored)'
     )
@@ -358,7 +363,7 @@ def check_only(store: Store, record_path: pathlib.Path, compare: Optional[str]) 
     for line in lines:
         mark = MARKS.get(line[-1][:1]) if database is not None else None
         colors: list[Optional[str]] = [None] * (len(line) - 1) + [mark]
-        if mark == 'red' and not model:  # no model of its own: the closest reaction is another paper's, other values are expected
+        if mark == 'red' and not compared_model:  # no model of its own: the closest reaction is another paper's, other values are expected
             colors = [None] * (len(line) - 1) + ['dim']
         elif mark == 'red':  # other values: the row's name yellow (to find it), each compared value green if it matches, red if not
             wrong = rates.differing_fields(line[-1].split(': ', 1)[1].split('; ')) if ': ' in line[-1] else set(compared)
@@ -367,12 +372,12 @@ def check_only(store: Store, record_path: pathlib.Path, compare: Optional[str]) 
             for name, index in compared.items():
                 colors[index] = 'red' if name in wrong else 'green'
             colors[compared['C'] - 1] = colors[compared['C']]  # the paper's C like the converted one
-        rows.append(Row(line, colors=colors, marks={len(line) - 1: HIGHLIGHT} if mark == 'red' and model else {}))
+        rows.append(Row(line, colors=colors, marks={len(line) - 1: HIGHLIGHT} if mark == 'red' and compared_model else {}))
     print('\n'.join(render(header, rows, shrinkable=[1, len(header) - 1] if database else [1], color=color)))
     if database is not None:
-        others = f'{counts["differs"]} with other papers\' values (≠, gray: no chemistry model in the record)' if not model else f'{counts["differs"]} with other values (≠)'
-        summary = [paint(f'{counts["same"]} row(s) with the same values (=)', 'green', color), paint(others, 'dim' if not model else 'red', color)]
-        print(f'{compare}: ' + ', '.join(summary) + f', {counts["absent"]} reaction(s) not in the database{" model " + str(model) if model else ""} (–)')
+        others = f'{counts["differs"]} with other papers\' values (≠, gray: no chemistry model in the record)' if not compared_model else f'{counts["differs"]} with other values (≠)'
+        summary = [paint(f'{counts["same"]} row(s) with the same values (=)', 'green', color), paint(others, 'dim' if not compared_model else 'red', color)]
+        print(f'{compare}: ' + ', '.join(summary) + f', {counts["absent"]} reaction(s) not in the database{" model " + str(compared_model) if compared_model else ""} (–)')
         print('\n'.join(legend(color)))
     print('\n'.join(store_hint(record_path, record)))
     return 0
