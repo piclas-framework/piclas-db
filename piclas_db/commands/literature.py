@@ -78,7 +78,7 @@ REVIEW = {'approved': ('✓ approved', 'green'), 'pending': ('! pending', 'yello
 
 
 def literature_table(store: Store, keys: list[str]) -> list[str]:
-    """literature list: one bordered table, a line per paper (key, DOI and citation) followed by its extractions (page, table, kind,
+    """literature list: one bordered table, a line per paper (key, DOI, citation) followed by its extractions (page, table, kind,
     rows, method, review status in color); a summary line below. With keys: only those papers."""
     from piclas_db.common.style import styled  # noqa: PLC0415
     from piclas_db.common.table import Row, render, use_color  # noqa: PLC0415
@@ -96,8 +96,7 @@ def literature_table(store: Store, keys: list[str]) -> list[str]:
             continue
         shown += 1
         kind = 'book scan' if paper.path.suffix.lower() in ('.djvu', '.djv') else 'paper'
-        citation = '  '.join(str(value) for value in (paper.meta.get('doi'), paper.meta.get('reference')) if value)
-        rows.append(Row([name, '', '', kind, '', '', '', citation], colors=['bold', None, None, 'dim', None, None, None, None]))
+        rows.append(Row([name, '', '', kind, '', '', '', str(paper.meta.get('doi') or ''), str(paper.meta.get('reference') or '')], colors=['bold', None, None, 'dim', None, None, None, 'dim', None]))
         for entry in stored:
             if not str(entry.meta.get('dataset', '')).startswith(name + '/'):
                 continue
@@ -117,25 +116,34 @@ def literature_table(store: Store, keys: list[str]) -> list[str]:
                         str(record.get('method') or ''),
                         mark,
                         '',
+                        '',
                     ],
-                    colors=[None, None, None, 'dim' if record.get('raw_table') else None, None, 'dim', color, None],
+                    colors=[None, None, None, 'dim' if record.get('raw_table') else None, None, 'dim', color, None, None],
                 )
             )
-    header = ['Paper / extraction', 'Page', 'Table', 'Kind', 'Rows', 'Method', 'Review', 'DOI and citation']
+    header = ['Paper / extraction', 'Page', 'Table', 'Kind', 'Rows', 'Method', 'Review', 'DOI', 'Citation']
     # one line per entry: the citation is cut to the width the terminal leaves (the whole one: piclas-db store, or the record)
     width = shutil.get_terminal_size((160, 24)).columns
     others = sum(max([len(header[index]), *(len(row.cells[index]) for row in rows)]) for index in range(len(header) - 1))
-    room = max(width - others - 3 * len(header) - 1, 24)
+    room = max(width - others - 3 * len(header) - 1, 12)  # the citation gives way first (cut with …), the other columns keep their width
     for row in rows:
         if len(row.cells[-1]) > room:
             row.cells[-1] = row.cells[-1][: room - 1] + '…'
-    lines = render(header, rows, shrinkable=[7, 3, 0], align_right=(4,), color=use_color())
+    lines = render(header, rows, shrinkable=[8, 3, 0], align_right=(4,), color=use_color())
     total = sum(counts.values())
     summary = f'{shown} paper(s), {total} extraction(s): ' + ', '.join(styled(f'{counts[status]} {REVIEW[status][0][2:]}', role) for status, role in (('approved', 'ok'), ('pending', 'check'), ('rejected', 'error')))
     wanted_count = len(wanted.load(store))
     lines.append(summary + (f'; {wanted_count} paper(s) wanted (piclas-db literature wanted)' if wanted_count else ''))
     if counts['pending']:
-        lines.append(styled('  review: ', 'quiet') + styled('piclas-db literature review PAPER/NAME --approve --reviewer "Name" --notes "..."', 'command'))
+        commands = [  # command, what it does (aligned, the comment in gray like a shell comment)
+            ('piclas-db literature checklist PAPER/NAME', 'the steps of one review, explained, with check boxes'),
+            ('piclas-db literature checklist PAPER/NAME --markdown -o issue.md', 'the same as a GitLab issue body to assign to a reviewer'),
+            ('piclas-db literature checklist --pending --markdown -o issues/', 'one issue file for every pending extraction'),
+            ('piclas-db literature review PAPER/NAME --approve --reviewer "Name" --notes "..."', 'the end of a review: approve (or --reject) with notes'),
+        ]
+        width = max(len(command) for command, _ in commands)
+        lines.append(styled('  review:', 'heading'))
+        lines += ['    ' + styled(command.ljust(width), 'command') + styled(f'  # {comment}', 'quiet') for command, comment in commands]
     return lines
 
 
@@ -327,6 +335,63 @@ def store_hint(record_path: pathlib.Path, record: dict) -> list[str]:
     return [styled('  next: store it', 'heading')] + ['    ' + styled(command, 'command') for command in commands]
 
 
+def checkout(store: Store, name: str, output: pathlib.Path) -> list[str]:
+    """A stored extraction into a working folder: its data file and its record (data pointing to the copy), for a review or a new
+    version; nothing in the store changes. Returns the lines to print (the files, the paper's path, the next command)"""
+    import shutil  # noqa: PLC0415
+
+    from piclas_db.common.style import styled  # noqa: PLC0415
+
+    entry = find_extraction(store, name)
+    record = dict(entry.meta.get('extraction') or {})
+    base = str(entry.meta.get('dataset')).rpartition('/')[2]
+    output.mkdir(parents=True, exist_ok=True)
+    data = output / f'{base}{"".join(entry.path.suffixes[-1:]) if not entry.path.name.endswith(".formula.yaml") else ".formula.yaml"}'
+    shutil.copyfile(entry.path, data)
+    record['data'] = data.name
+    record_path = output / f'{base}.extraction.yaml'
+    record_path.write_text(yaml.safe_dump(record, sort_keys=False, allow_unicode=True, width=1000), encoding='utf-8')
+    paper = papers(store).get(str(entry.meta.get('dataset')).partition('/')[0])
+    lines = [f'{entry.meta.get("dataset")}@{str(entry.meta.get("sha256"))[:8]} -> {record_path}, {data}']
+    if paper:
+        lines.append('  paper: ' + styled(f'xdg-open {paper.path}', 'command') + styled(f'   ({where_of(record)})', 'quiet'))
+    lines += [styled('  next:', 'heading'), '    ' + styled(f'piclas-db literature add -n {record_path}', 'command')]
+    return lines
+
+
+def where_of(record: dict) -> str:
+    from piclas_db.review_steps import where  # noqa: PLC0415
+
+    return where(record)
+
+
+def checklist(store: Store, args: argparse.Namespace) -> int:
+    """literature checklist: the review steps of one extraction (or of every pending one), on the terminal or as Markdown"""
+    from piclas_db import review_steps  # noqa: PLC0415
+
+    if args.pending:
+        entries = [entry for entry in extractions(store) if str(((entry.meta.get('extraction') or {}).get('review') or {}).get('status') or 'pending') == 'pending']
+    elif len(args.arguments) == 1:
+        entries = [find_extraction(store, args.arguments[0])]
+    else:
+        raise LiteratureError('usage: piclas-db literature checklist PAPER/NAME[@SHA] [--markdown] [-o FILE] | --pending [--markdown] [-o DIR]')
+    known = papers(store)
+    output = pathlib.Path(args.output) if args.output != '.' else None
+    for entry in sorted(entries, key=lambda item: str(item.meta.get('dataset'))):
+        paper = known.get(str(entry.meta.get('dataset')).partition('/')[0])
+        text = review_steps.markdown(entry, paper) if args.markdown else review_steps.terminal(entry, paper)
+        if output is None:
+            print(text + ('\n' if args.pending else ''))
+            continue
+        target = output / f'{str(entry.meta.get("dataset")).replace("/", "--")}.md' if args.pending else output
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding='utf-8')
+        print(f'{entry.meta.get("dataset")}: {target}')
+    if args.pending and not entries:
+        print('no pending extractions')
+    return 0
+
+
 def check_only(store: Store, record_path: pathlib.Path, compare: Optional[str]) -> int:
     """literature add -n: validate the record, show what would be stored; rate tables row by row, optionally compared with a database"""
     from piclas_db import rates  # noqa: PLC0415
@@ -482,6 +547,12 @@ def run(args: argparse.Namespace) -> int:
             status = 'approved' if args.approve else 'rejected'
             review(store, entry, status, args.reviewer, args.notes)
             print(f'{entry.meta["dataset"]}: {status} by {args.reviewer}')
+        elif args.action == 'checkout':
+            if len(args.arguments) != 1:
+                raise LiteratureError('usage: piclas-db literature checkout PAPER/NAME[@SHA] [-o DIR]')
+            print('\n'.join(checkout(store, args.arguments[0], pathlib.Path(args.output))))
+        elif args.action == 'checklist':
+            return checklist(store, args)
         elif args.action == 'want':
             if len(args.arguments) != 1 or not args.reference:
                 raise LiteratureError('usage: piclas-db literature want KEY --reference TEXT [--doi DOI] [--needed-for TEXT] [--note TEXT]')

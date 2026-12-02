@@ -153,6 +153,19 @@ def test_command(paper: pathlib.Path, tmp_path: pathlib.Path, monkeypatch: pytes
     assert main(['literature', 'add', '-n', str(output / 'table3-c1.extraction.yaml')]) == 0  # the dry run draws the series
     assert (output / 'table3-c1.check.pdf').read_bytes().startswith(b'%PDF')
     assert main(['literature', 'add', str(output / 'table3-c1.extraction.yaml')]) == 0
+    review = tmp_path / 'review'  # the review of the stored series: checkout, checklist (terminal, Markdown, all pending)
+    assert main(['literature', 'checkout', 'test-2008/table3-c1', '-o', str(review)]) == 0
+    assert (review / 'table3-c1.csv').exists() and yaml.safe_load((review / 'table3-c1.extraction.yaml').read_text())['data'] == 'table3-c1.csv'
+    assert main(['literature', 'add', '-n', str(review / 'table3-c1.extraction.yaml')]) == 0  # the checked-out copy checks like the original
+    capsys.readouterr()
+    assert main(['literature', 'checklist', 'test-2008/table3-c1']) == 0
+    text = capsys.readouterr().out
+    assert '1. Get the current store' in text and 'Check units, energy frame and assignment' in text and '☐ ' in text
+    assert main(['literature', 'checklist', 'test-2008/table3-c1', '--markdown', '-o', str(tmp_path / 'issue.md')]) == 0
+    issue = (tmp_path / 'issue.md').read_text()
+    assert issue.startswith('## Review: test-2008/table3-c1') and '- [ ] ' in issue and '```bash\npiclas-db fetch' in issue and '--approve' in issue
+    assert main(['literature', 'checklist', '--pending', '--markdown', '-o', str(tmp_path / 'issues')]) == 0
+    assert (tmp_path / 'issues' / 'test-2008--table3-c1.md').exists()
     data = read_extraction(find_extraction(Store(tmp_path / 'store'), 'test-2008/table3-c1'))
     assert np.allclose(data[:, 1], np.array([1.25, 2.5, 0.0565, 9.7e-7, 3.75, 4.5]) * 1e-20)
     capsys.readouterr()
@@ -169,6 +182,19 @@ def test_redo_table(paper: pathlib.Path, tmp_path: pathlib.Path, monkeypatch: py
     assert main(['literature', 'add', '-n', str(output / 'table3-c1.extraction.yaml')]) == 0  # the dry run draws the series
     assert (output / 'table3-c1.check.pdf').read_bytes().startswith(b'%PDF')
     assert main(['literature', 'add', str(output / 'table3-c1.extraction.yaml')]) == 0
+    review = tmp_path / 'review'  # the review of the stored series: checkout, checklist (terminal, Markdown, all pending)
+    assert main(['literature', 'checkout', 'test-2008/table3-c1', '-o', str(review)]) == 0
+    assert (review / 'table3-c1.csv').exists() and yaml.safe_load((review / 'table3-c1.extraction.yaml').read_text())['data'] == 'table3-c1.csv'
+    assert main(['literature', 'add', '-n', str(review / 'table3-c1.extraction.yaml')]) == 0  # the checked-out copy checks like the original
+    capsys.readouterr()
+    assert main(['literature', 'checklist', 'test-2008/table3-c1']) == 0
+    text = capsys.readouterr().out
+    assert '1. Get the current store' in text and 'Check units, energy frame and assignment' in text and '☐ ' in text
+    assert main(['literature', 'checklist', 'test-2008/table3-c1', '--markdown', '-o', str(tmp_path / 'issue.md')]) == 0
+    issue = (tmp_path / 'issue.md').read_text()
+    assert issue.startswith('## Review: test-2008/table3-c1') and '- [ ] ' in issue and '```bash\npiclas-db fetch' in issue and '--approve' in issue
+    assert main(['literature', 'checklist', '--pending', '--markdown', '-o', str(tmp_path / 'issues')]) == 0
+    assert (tmp_path / 'issues' / 'test-2008--table3-c1.md').exists()
     capsys.readouterr()
     assert main(['extract', '--redo', 'test-2008/table3-c1', '-o', str(tmp_path / 'redo')]) == 0
     assert '6 points, identical' in capsys.readouterr().out
@@ -286,6 +312,8 @@ def test_reaction_table_to_rate_table(tmp_path: pathlib.Path, monkeypatch: pytes
     rates_line = next(line for line in lines if 'table2-rates-air@' in line)
     assert 'raw copy' in raw and '│    3 │' in raw and 'rate table (air), Test2008' in rates_line and '! pending' in rates_line
     assert lines[0].startswith('┌') and '2 extraction(s): 0 approved, 2 pending' in out
+    assert '  review:' in out and '--pending --markdown -o issues/' in out and out.count('  # ') >= 4  # four commands, each explained
+    assert '│ DOI ' in lines[1] and '│ Citation ' in lines[1]  # two columns
     assert main(['literature', 'list', 'test-2008']) == 0 and main(['literature', 'list', 'no-such-paper']) == 1  # one paper; unknown
 
 

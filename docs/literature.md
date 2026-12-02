@@ -214,6 +214,25 @@ columns:
 `frame: collision` (default for energies) uses the values as they are; `frame: lab` (default for velocities) needs both masses and
 converts. Electron collisions are unaffected (m_e ≪ m_target).
 
+## Reviewing an extraction
+
+Builds use approved extractions only (or, with `--allow-unreviewed`, pending ones too). A review is done by someone who did not make
+the extraction. piclas-db lists the steps, explained, for the kind of extraction (rate table read from the text layer or entered by
+hand, raw copy, data series, fit formula):
+
+```bash
+piclas-db literature checklist farbar-2008/table2-rates-air                     # on the terminal
+piclas-db literature checklist farbar-2008/table2-rates-air --markdown -o issue.md   # a GitLab issue body with check boxes
+piclas-db literature checklist --pending --markdown -o issues/                  # one file per pending extraction
+```
+
+The steps: update the store (`piclas-db fetch`); check the extraction out into a working folder (`literature checkout PAPER/NAME
+-o DIR`: the stored data and record, and the path of the paper; nothing in the store changes); read the decisions in the notes;
+compare with the page (for rate tables row by row, with the double entry for tables entered by hand; for series and formulas the
+labelled points, units, energy frame and assignment), with the dry run and its picture against a database; then
+`literature review ... --approve` or `--reject` with notes, and `piclas-db push`. Each step has its check boxes; in an issue the
+reviewer ticks them as they go.
+
 ## Fit formulas
 
 Review papers often give fit formulas instead of tables (e.g. Janev et al. 2003). A formula extraction stores the expression as
@@ -466,20 +485,20 @@ Names: `<table>-rates-<mixture>` for a rate table (`table2-rates-air`, `table2-r
 the table it was converted from (`extract --table --rates`, [extract.md](extract.md)). `literature list` shows the store's papers and extractions as one table, a line per entry:
 
 ```
-┌─────────────────────────────┬──────┬─────────┬──────────────────────────────┬──────┬────────┬────────────┬──────────────────────────────┐
-│ Paper / extraction          │ Page │ Table   │ Kind                         │ Rows │ Method │ Review     │ DOI and citation             │
-├─────────────────────────────┼──────┼─────────┼──────────────────────────────┼──────┼────────┼────────────┼──────────────────────────────┤
-│ farbar-2008                 │      │         │ paper                        │      │        │            │ 10.2514/6.2008-4103  E. Far… │
-│   table2-rates-air@2e780dec │ 9    │ table 2 │ rate table (air), Farbar2008 │   47 │ text   │ ✓ approved │                              │
-│   table2-raw@50572ba3       │ 9    │ table 2 │ raw copy                     │   47 │ text   │ ! pending  │                              │
-│ park-1990                   │      │         │ book scan                    │      │        │            │ C. Park, Nonequilibrium Hyp… │
-└─────────────────────────────┴──────┴─────────┴──────────────────────────────┴──────┴────────┴────────────┴──────────────────────────────┘
+┌─────────────────────────────┬──────┬─────────┬──────────────────────────────┬──────┬────────┬────────────┬─────────────────────┬──────────────────────────┐
+│ Paper / extraction          │ Page │ Table   │ Kind                         │ Rows │ Method │ Review     │ DOI                 │ Citation                 │
+├─────────────────────────────┼──────┼─────────┼──────────────────────────────┼──────┼────────┼────────────┼─────────────────────┼──────────────────────────┤
+│ farbar-2008                 │      │         │ paper                        │      │        │            │ 10.2514/6.2008-4103 │ E. Farbar, I. Boyd, Sim… │
+│   table2-rates-air@2e780dec │ 9    │ table 2 │ rate table (air), Farbar2008 │   47 │ text   │ ✓ approved │                     │                          │
+│   table2-raw@50572ba3       │ 9    │ table 2 │ raw copy                     │   47 │ text   │ ! pending  │                     │                          │
+│ park-1990                   │      │         │ book scan                    │      │        │            │                     │ C. Park, Nonequilibrium… │
+└─────────────────────────────┴──────┴─────────┴──────────────────────────────┴──────┴────────┴────────────┴─────────────────────┴──────────────────────────┘
 2 paper(s), 2 extraction(s): 1 approved, 1 pending, 0 rejected
 ```
 
 The page is the PDF page, with the printed page in brackets where recorded; the kind says what an extraction holds (raw copy, rate
 table with mixture and chemistry model, data series, parameter table, fit formula); the review status is colored (green approved,
-yellow pending, red rejected). Citations are cut to the terminal's width (the whole one: `piclas-db store` or the record).
+yellow pending, red rejected). DOI and citation are separate columns; citations are cut to the terminal's width (the whole one: `piclas-db store` or the record).
 `literature list KEY ...` shows only those papers; `literature list | grep pending` what still needs a review.
 
 `rebuild --explain` compares every Arrhenius reaction of a database with all rate tables in the store ([rebuild.md](rebuild.md)).

@@ -3,6 +3,24 @@
 piclas-db starts with version 0.1.0. The minor version (0.x.0) is incremented with each development step until the tool is
 feature complete, which will be released as version 1.0.0. The version is defined in `pyproject.toml` only.
 
+## 0.76.2
+
+* `literature list`: DOI and citation in two columns (DOI gray); the citation gives way first in a narrow terminal (cut with …), so the
+  other columns keep their width
+
+## 0.76.1
+
+* `literature list`: below the table, when something is pending, the four review commands (checklist, as a GitLab issue, for every
+  pending extraction, approve), each with a gray comment saying what it does
+
+## 0.76.0
+
+* `literature checklist PAPER/NAME`: the steps of a review, explained, for the kind of extraction (rate table, by hand or from the
+  text layer; raw copy; data series; fit formula), with the commands and check boxes; `--markdown` as a GitLab issue body,
+  `--pending` for every pending extraction (`-o DIR`: one file each)
+* `literature checkout PAPER/NAME -o DIR`: a stored extraction (data and record) into a working folder, with the path of the paper;
+  nothing in the store changes
+
 ## 0.75.0
 
 * `literature set`: `mass_amu`, `target_mass_amu` (as numbers) and `energy_unit`; a laboratory energy frame (`frame=lab`) needs the

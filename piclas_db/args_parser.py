@@ -91,8 +91,8 @@ def build_parser() -> argparse.ArgumentParser:
         elif name == 'literature':
             sub.add_argument(
                 'action',
-                choices=['template', 'add', 'review', 'list', 'compare', 'row', 'note', 'set', 'want', 'wanted', 'unwant'],
-                help='template: files to enter data; add: store an extraction; review: approve or reject; list; compare: two readings of one table (double entry); row: add, change, delete or keep rows of a rate table; note: add a note to a record; set: fields of a record (chemistry_model, unit, mixture, method, pair, kind, key, frame, mass_amu, target_mass_amu, energy_unit); want: put a paper on the wanted list; wanted: show it; unwant: remove an entry',
+                choices=['template', 'add', 'review', 'checklist', 'checkout', 'list', 'compare', 'row', 'note', 'set', 'want', 'wanted', 'unwant'],
+                help='template: files to enter data; add: store an extraction; review: approve or reject; checklist: the review steps of an extraction, explained (--markdown: a GitLab issue with check boxes); checkout: a stored extraction into a working folder; list; compare: two readings of one table (double entry); row: add, change, delete or keep rows of a rate table; note: add a note to a record; set: fields of a record (chemistry_model, unit, mixture, method, pair, kind, key, frame, mass_amu, target_mass_amu, energy_unit); want: put a paper on the wanted list; wanted: show it; unwant: remove an entry',
             )
             sub.add_argument(
                 'arguments', nargs='*', help='template: PAPER NAME; add: RECORD.yaml; review: PAPER/NAME[@SHA]; compare: FIRST SECOND; row: RECORD add|set|delete|keep ...; note: RECORD TEXT; want, unwant: KEY'
@@ -113,7 +113,9 @@ def build_parser() -> argparse.ArgumentParser:
             sub.add_argument('--parameters-from', metavar='PAPER/TABLE', help='template --formula: parameters from a stored parameter table')
             sub.add_argument('--column', help='template --formula: column of the parameter table (header text or number, 1 = first value column)')
             sub.add_argument('--method', default='manual', help='template: manual, text, ocr, vector or raster (default manual)')
-            sub.add_argument('-o', '--output', default='.', help='template: directory for the files (default .)')
+            sub.add_argument('-o', '--output', default='.', help='template, checkout: directory for the files (default .); checklist: file (one extraction) or directory (--pending) for the Markdown')
+            sub.add_argument('--markdown', action='store_true', help='checklist: Markdown with check boxes, to copy into a GitLab issue')
+            sub.add_argument('--pending', action='store_true', help='checklist: every pending extraction (with -o DIR: one Markdown file each)')
             sub.add_argument('--approve', action='store_true', help='review: approve')
             sub.add_argument('--reject', action='store_true', help='review: reject')
             sub.add_argument('--reviewer', help='review: name of the reviewer')

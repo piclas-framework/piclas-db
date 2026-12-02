@@ -13,6 +13,7 @@
 # ----------------------------------------------------------------------------------------------------------------------------------
 # Standard libraries
 # ----------------------------------------------------------------------------------------------------------------------------------
+import os
 import pathlib
 
 # ----------------------------------------------------------------------------------------------------------------------------------
@@ -111,7 +112,11 @@ def test_import_template_add_review_build(store: Store, tmp_path: pathlib.Path, 
         assert '* Extraction' in h5['Cross-Sections/H2-electron/REACTION/H2Ion1-electron-electron'].attrs
 
     capsys.readouterr()
-    assert main(['literature', 'list']) == 0
+    os.environ['COLUMNS'] = '220'  # a usual terminal: one line per entry
+    try:
+        assert main(['literature', 'list']) == 0
+    finally:
+        del os.environ['COLUMNS']
     out = capsys.readouterr().out
     assert 'total-ionization@' in out and '✓ approved' in out and '1 paper(s), 1 extraction(s): 1 approved' in out
     assert main(['literature', 'review', 'test-2008/total-ionization', '--reject', '--reviewer', 'reviewer']) == 0
