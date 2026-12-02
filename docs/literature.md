@@ -220,7 +220,7 @@ Review papers often give fit formulas instead of tables (e.g. Janev et al. 2003)
 printed, evaluated on a logarithmic grid when it is used:
 
 ```bash
-piclas-db literature template janev-2003 h2plus-h2-cid --page 85 --equation 209 --formula -o work/
+piclas-db literature template janev-2003 h2plus-h2-cid --page 87 --equation 209 --formula -o work/
 ```
 
 ```yaml
@@ -400,7 +400,18 @@ piclas-db literature set RECORD pair=XeIon1-electron kind=REACTION key=XeIon2-el
 ```
 
 `unit` is the unit of C for a rate table and of the cross section for a series; `frame` the energy frame of a series (`lab`,
-`collision`).
+`collision`); a laboratory frame needs the masses of projectile and target to give the collision energy PICLas uses
+(`literature set RECORD frame=lab mass_amu=2.01533 target_mass_amu=2.01588`, H2+ on H2); `energy_unit` the unit of the energy.
+
+**The picture of a dry run.** `literature add -n` also draws what it checked, next to the record as `<name>.check.pdf`:
+
+* a series (or formula): σ(E) in PICLas units (eV, m²), log-log; with `--compare DATABASE.h5` the database's dataset of the same
+  assignment (pair, kind, key) drawn wide and pale underneath. A misread value shows as a spike, a wrong unit as the whole curve
+  shifted by a power of ten. The first point, the maximum, the last and a few in between are labelled with their row number and
+  their values as printed, in the paper's units, to find them on the page
+* a rate table: one page per reaction, k(T_x) for every third-body row from 1000 to 30000 K; with `--compare` the reaction the
+  comparison found, dashed, and below the ratio database/paper, where differences invisible in k (T_d 59 360 against 59 400:
+  4 % at 1000 K) show, labelled with the ratio at both ends
 
 `RECORD` is the `.extraction.yaml` of the rate table. `add` takes a whole row in the table's order (`row,reaction,third_body,C,n,Td,Tx`;
 quote it); a row added for a `# not converted` comment replaces that comment. `set` and `delete` act on every row with that label (a

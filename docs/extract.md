@@ -100,9 +100,11 @@ piclas-db literature add work/table12-c1.extraction.yaml
 | numbers | `9.70E−07`, `9.5185(-4)` (= 9.5185e-4), `0.003 51` (digit groups), Unicode minus, footnote marks |
 | units | from the header: `(eV)`, `(keV)`, `(10−17 cm2)` → `1e-17 cm^2`, `Å2` → `A^2`; otherwise `--x-unit` / `--y-unit` |
 
-Every table is written as raw CSV (`table<n>-table.csv`, header and all cells). If the first column is an increasing energy, every
+Every table is written as its raw copy (`table<n>-raw.csv`, header and all cells as printed, with a record
+`table<n>-raw.extraction.yaml`), named like the raw copy of a rate table. If the first column is an increasing energy, every
 further column becomes a series (`table<n>-c<column>`) with an extraction record (`method: text` or `ocr`, table, pages, column
-header, units). Tables without an energy column, such as fit parameters (Janev et al. 2003), are kept as raw tables; using fit
+header, units, `derived_from` the raw copy); store the raw copy with the series, as for a rate table. A table of fit parameters
+is itself the dataset and keeps the name `table<n>-table.csv`. Tables without an energy column, such as fit parameters (Janev et al. 2003), are kept as raw tables; using fit
 formulas follows in a later version.
 
 **Reaction tables** (rows with a reaction arrow and a rate coefficient, e.g. Farbar and Boyd 2008, Plane et al. 2015) are read row by

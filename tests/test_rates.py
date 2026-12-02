@@ -25,6 +25,7 @@ import shutil
 # ----------------------------------------------------------------------------------------------------------------------------------
 # Third-party libraries
 # ----------------------------------------------------------------------------------------------------------------------------------
+import numpy as np
 import pytest
 import yaml
 
@@ -166,6 +167,8 @@ def test_build_reactions_from_rate_tables(tmp_path: pathlib.Path, monkeypatch: p
     assert '= Tx2+M_Tx+M+Tx#1' in out and '≠ Tx2+Qq_TxQq+Tx#1' not in out and 'T_d' in out
     assert 'Legend:' in out and 'a value that differs' in out and 'Tx is not compared' in out
     assert '  next: store it' in out and f'piclas-db literature add {record_file}' in out and out.rstrip().endswith('piclas-db push')
+    picture = record_file.parent / record_file.name.replace('.extraction.yaml', '.check.pdf')
+    assert 'picture: ' in out and picture.read_bytes().startswith(b'%PDF')  # k(T) per reaction, database dashed, ratio below
     elsewhere = tmp_path / 'elsewhere'  # a model the database does not have: all its models compared
     shutil.copytree(record_file.parent, elsewhere)
     assert main(['literature', 'set', str(elsewhere / record_file.name), 'chemistry_model=Paper1990']) == 0
@@ -338,3 +341,19 @@ def test_set_record_fields(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture
     assert stored['quantity']['assignment']['chemistry_model'] == 'Park1994' and stored['columns']['rate']['unit'] == 'cm^3/(mol s)'
     assert stored['quantity']['mixture'] == 'mars' and stored['method'] == 'manual'
     assert main(['literature', 'set', str(path), 'bogus=1']) == 1 and main(['literature', 'set', str(path), 'nothing']) == 1
+    assert main(['literature', 'set', str(path), 'frame=lab', 'mass_amu=2.01533', 'target_mass_amu=2.01588']) == 0
+    energy = yaml.safe_load(path.read_text())['columns']['energy']
+    assert energy == {'frame': 'lab', 'mass_amu': 2.01533, 'target_mass_amu': 2.01588}  # numbers, not strings
+    assert main(['literature', 'set', str(path), 'mass_amu=heavy']) == 1
+
+
+def test_labelled_points() -> None:
+    """The points labelled in the picture of a series: first, maximum, last and a few in between, none next to another"""
+    from piclas_db.check_plot import labelled  # noqa: PLC0415
+
+    values = np.array([1.0, 3, 5, 9, 7, 6, 5, 4, 3, 2, 1.5, 1.2, 1.0, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3])
+    chosen = labelled(values)
+    extra = [index for index in chosen if index not in {0, 3, 19}]
+    assert {0, 3, 19} <= set(chosen) and extra and all(abs(index - other) > 3 for index in extra for other in chosen if other != index)
+    assert labelled(np.array([])) == [] and labelled(np.array([2.0])) == [0]
+    assert labelled(np.array([0.0, 0.0, 1.0, 2.0, 1.0]))[0] == 2  # the first point above zero (a threshold)

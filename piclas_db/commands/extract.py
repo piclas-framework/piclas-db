@@ -187,11 +187,80 @@ def halves_stacked(table: Table) -> Optional[Table]:
     return Table(table.number, table.caption, table.pages, header, rows, table.source)
 
 
+ERROR_COLUMN = re.compile(r'error|uncertaint|accuracy|%|\*yo', re.IGNORECASE)  # '*Yo': % as an old OCR layer reads it
+
+
+def series_report(output: pathlib.Path, table: Table, written: list[tuple[str, int, int, dict]], raw_record: Optional[pathlib.Path] = None) -> str:
+    """What extract --table wrote for a data table, what to check (error columns, units the text layer garbled, the assignment)
+    and the command for each (colors: common/style.py)"""
+    from piclas_db.common.style import marked, styled  # noqa: PLC0415
+
+    lines = [styled(f'  raw copy (the table as printed, not used by builds): {raw_record}', 'quiet')] if raw_record else []
+    lines.append(styled(f'  series: the energy column, then one series per column ({len(written)})', 'heading'))
+    keep = []
+    for series, column, count, record in written:
+        header = str(table.header[column])
+        path = output / f'{series}.extraction.yaml'
+        units = f'{record["columns"]["energy"]["unit"]}, {record["columns"]["cross_section"]["unit"]}'
+        if ERROR_COLUMN.search(header):
+            lines.extend(
+                (
+                    '    ' + marked(f'{series}: {count} values, an error column, not a cross section ({header})', 'check'),
+                    styled('        delete it:', 'quiet'),
+                    '          ' + styled(f'rm {output / series}.csv {path}', 'command'),
+                )
+            )
+            continue
+        keep.append(path)
+        lines.extend(('    ' + marked(f'{series}: {count} values ({units})', 'ok') + styled(f'  -> {output / series}.csv', 'quiet'), styled(f'        header: {header}', 'quiet')))
+        unit = str(record['columns']['cross_section']['unit'] or '')
+        if re.search(r'10\s*[-−]', header) and not re.search(r'e-?\d', unit):
+            lines.extend(
+                (
+                    '        ' + marked(f'unit read as {unit}, but the header has a power of ten the text layer garbled: set it from the page', 'check'),
+                    '          ' + styled(f'piclas-db literature set {path} "unit=<as on the page, e.g. 1e-16 cm^2>"', 'command'),
+                )
+            )
+        if not (record.get('quantity', {}).get('assignment') or {}).get('pair'):
+            lines.extend(
+                (
+                    '        ' + marked('no assignment yet: the collision pair, the kind of process and its products', 'check'),
+                    '          ' + styled(f'piclas-db literature set {path} pair=<A-B> kind=<REACTION|ELASTIC|EFFECTIVE|...> key=<products>', 'command'),
+                    styled('          (a speaking name instead of the column number: rename the .csv and .extraction.yaml and the', 'quiet'),
+                    styled("           record's name: and data: fields)", 'quiet'),
+                )
+            )
+    lines.append(styled('  next: check each series against the page (first and last values, jumps), then store it', 'heading'))
+    if keep and raw_record:
+        lines.append('    ' + styled(f'piclas-db literature add {raw_record}', 'command'))
+    for path in keep:
+        lines.extend('    ' + styled(command, 'command') for command in (f'piclas-db literature add -n {path}', f'piclas-db literature add {path}'))
+    if keep:
+        lines.append('    ' + styled('piclas-db push', 'command'))
+    return '\n'.join(lines)
+
+
 def page_text(pages: list[int]) -> str:
     """Pages as --page takes them: '6-7' for consecutive pages, '3,5' otherwise"""
     if len(pages) > 1 and pages == list(range(pages[0], pages[-1] + 1)):
         return f'{pages[0]}-{pages[-1]}'
     return ','.join(str(page) for page in pages)
+
+
+def write_raw_record(args: argparse.Namespace, paper: StoreEntry, table: Table, output: pathlib.Path, name: str, raw_file: pathlib.Path, what: str) -> pathlib.Path:
+    """The record of a raw copy (<name>-raw): the table as printed, kept for reference, not used by builds; the datasets made from it
+    (rate table, series) point to it with derived_from"""
+    raw = template(paper, f'{name}-raw', page_text(table.pages), table.number, None, table.source)
+    raw['created']['by'] = args.by
+    raw['data'] = raw_file.name
+    raw['raw_table'] = True
+    raw['quantity'] = {'description': f'{table.caption} (raw copy as printed: {what}, not used by builds)'}
+    raw['parameters'] = {'pages': table.pages, 'table': table.number, 'command': command_of(args)}
+    for key in ('columns', 'accuracy'):
+        raw.pop(key, None)
+    raw_record = output / f'{name}-raw.extraction.yaml'
+    raw_record.write_text(yaml.safe_dump(raw, sort_keys=False, allow_unicode=True, width=1000))
+    return raw_record
 
 
 def write_reaction_table(args: argparse.Namespace, paper: StoreEntry, table: Table, output: pathlib.Path, name: str, raw_file: pathlib.Path, done: Optional[tuple[list, list[str]]] = None) -> None:
@@ -203,16 +272,7 @@ def write_reaction_table(args: argparse.Namespace, paper: StoreEntry, table: Tab
 
     paper_key = str(paper.meta.get('dataset'))
     pages = page_text(table.pages)
-    raw = template(paper, f'{name}-raw', pages, table.number, None, table.source)
-    raw['created']['by'] = args.by
-    raw['data'] = raw_file.name
-    raw['raw_table'] = True
-    raw['quantity'] = {'description': f'{table.caption} (raw copy as printed: cells of the reaction table, not used by builds)'}
-    raw['parameters'] = {'pages': table.pages, 'table': table.number, 'command': command_of(args)}
-    for key in ('columns', 'accuracy'):
-        raw.pop(key, None)
-    raw_record = output / f'{name}-raw.extraction.yaml'
-    raw_record.write_text(yaml.safe_dump(raw, sort_keys=False, allow_unicode=True, width=1000))
+    raw_record = write_raw_record(args, paper, table, output, name, raw_file, 'cells of the reaction table')
     print(f'  raw copy: {raw_record}')
     if args.rates is None and table.source == 'ocr':
         print('  scan: the OCR copy is a reading aid only (exponents, subscripts and charges are often misread; do not store it).')
@@ -341,19 +401,22 @@ def write_table(args: argparse.Namespace, paper: StoreEntry, table: Table, outpu
 
     name = slug(args.name or f'table{table.number}')
     reaction = any(any(arrow in cell for arrow in ARROWS) for row in table.rows for cell in row)
-    raw_file = output / f'{name}-{"raw" if reaction else "table"}.csv'
+    raw_file = output / f'{name}-raw.csv'  # the table as printed: the raw copy, for reaction and data tables alike
     with raw_file.open('w', newline='') as file:
         writer = csv.writer(file, lineterminator='\n')
         writer.writerow(table.header)
         writer.writerows(table.rows)
-    print(f'table {table.number} (pages {", ".join(str(p) for p in table.pages)}, {table.source}): {len(table.rows)} rows, {len(table.header)} columns -> {raw_file}')
-    print(f'  caption: {table.caption}')
+    from piclas_db.common.style import styled  # noqa: PLC0415
+
+    print(styled(f'table {table.number} (pages {page_text(table.pages)}, {table.source}): {len(table.rows)} rows, {len(table.header)} columns', 'heading') + styled(f'  -> {raw_file}', 'quiet'))
+    print(styled(f'  caption: {table.caption}', 'quiet'))
     if reaction:
         write_reaction_table(args, paper, table, output, name, raw_file)
         return
+    original = table  # as printed, for the raw copy's record
     stacked = halves_stacked(table)
     if stacked is not None:  # two halves side by side (energy, Q, error | energy, Q, error): one table, the right half below the left
-        print(f'  two halves side by side: {len(table.rows)} + {len(stacked.rows) - len(table.rows)} rows read as one table of {len(stacked.header)} columns')
+        print(styled(f'  two halves side by side: {len(table.rows)} + {len(stacked.rows) - len(table.rows)} rows read as one table of {len(stacked.header)} columns', 'quiet'))
         table = stacked
     parsed = [parse_number(row[0]) for row in table.rows]
     energies = [value for value in parsed if value is not None]
@@ -361,7 +424,8 @@ def write_table(args: argparse.Namespace, paper: StoreEntry, table: Table, outpu
         # parameters of fit formulas (e.g. Janev et al. 2003): stored as a parameter table, used by formulas (parameters_from)
         record = template(paper, name, ', '.join(str(p) for p in table.pages), table.number, None, table.source)
         record['created']['by'] = args.by
-        record['data'] = f'{name}-table.csv'
+        raw_file = raw_file.rename(output / f'{name}-table.csv')  # the dataset itself (formulas use it), not a raw copy beside one
+        record['data'] = raw_file.name
         record['parameter_table'] = True
         record['quantity'] = {'description': f'{table.caption} (parameters, first column: row labels)'}
         record['parameters'] = {'pages': table.pages, 'table': table.number, 'command': command_of(args)}
@@ -371,7 +435,12 @@ def write_table(args: argparse.Namespace, paper: StoreEntry, table: Table, outpu
         print(f'  no increasing energy column: parameter table ({", ".join(table.header[1:])}) -> {output / name}.extraction.yaml')
         print(f'  store it with piclas-db literature add {output / name}.extraction.yaml; formulas use it with parameters_from')
         return
+    from piclas_db.store import sha256  # noqa: PLC0415
+
+    raw_record = write_raw_record(args, paper, original, output, name, raw_file, 'the data table')
+    derived = f'literature/{paper.meta.get("dataset")}/{name}-raw@{sha256(raw_file)[:8]}'
     pdfplumber = require_pdfplumber()
+    written: list[tuple[str, int, int, dict]] = []  # (series, column, values, record)
     for column in range(1, len(table.header)):
         rows = [(row[0], row[column]) for row in table.rows if parse_number(row[column]) is not None]
         if len(rows) < 2:
@@ -388,12 +457,12 @@ def write_table(args: argparse.Namespace, paper: StoreEntry, table: Table, outpu
             record['environment']['tesseract'] = tesseract_version() or 'unknown'
         record['parameters'] = {'pages': table.pages, 'table': table.number, 'column': column, 'header': table.header[column], 'command': command_of(args)}
         record['result'] = {'rows': len(rows)}
+        record['derived_from'] = derived
         lines = [f'# table {table.number}, column {column}: {table.header[column]}', 'energy,cross_section'] + [f'{parse_number(e)!r},{parse_number(v)!r}' for e, v in rows]
         (output / f'{series}.csv').write_text('\n'.join(lines) + '\n')
         (output / f'{series}.extraction.yaml').write_text(yaml.safe_dump(record, sort_keys=False, allow_unicode=True, width=1000))
-        units = f'{record["columns"]["energy"]["unit"]}, {record["columns"]["cross_section"]["unit"]}'
-        print(f'  column {column}: {len(rows)} values ({units}) -> {output / series}.csv')
-    print(f'Check the records against the paper, then: piclas-db literature add {output}/<series>.extraction.yaml')
+        written.append((series, column, len(rows), record))
+    print(series_report(output, table, written, raw_record))
 
 
 def legacy_command(record: dict) -> dict[str, object]:

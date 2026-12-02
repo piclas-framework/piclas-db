@@ -174,12 +174,16 @@ FIELD_PATHS = {
     'kind': ('quantity', 'assignment', 'kind'),
     'key': ('quantity', 'assignment', 'key'),
     'frame': ('columns', 'energy', 'frame'),
+    'mass_amu': ('columns', 'energy', 'mass_amu'),  # projectile: needed for laboratory energies (frame=lab)
+    'target_mass_amu': ('columns', 'energy', 'target_mass_amu'),
+    'energy_unit': ('columns', 'energy', 'unit'),
 }
+NUMBERS = {'mass_amu', 'target_mass_amu'}
 
 
 def set_fields(record_path: pathlib.Path, items: list[str]) -> list[str]:
     """Fields of a record by short names: chemistry_model, mixture, method, unit (of C for a rate table, of the cross section for a
-    series), pair, kind, key, frame; returns 'field: old -> new' lines. The record must stay readable."""
+    series), pair, kind, key, frame, mass_amu and target_mass_amu (laboratory energies), energy_unit; returns 'field: old -> new' lines. The record must stay readable."""
     record = load_record(record_path)
     report = []
     for item in items:
@@ -198,7 +202,13 @@ def set_fields(record_path: pathlib.Path, items: list[str]) -> list[str]:
                 node[key] = {}  # missing (or empty) in the record: created
             node = node[key]
         old = node.get(path[-1])
-        node[path[-1]] = value or None
+        if name in NUMBERS and value:
+            try:
+                node[path[-1]] = float(value)
+            except ValueError as e:
+                raise LiteratureError(f'set: {name} must be a number, not {value!r}') from e
+        else:
+            node[path[-1]] = value or None
         report.append(f'{".".join(path)}: {old} -> {value or None}')
     record_path.write_text(yaml.safe_dump(record, sort_keys=False, allow_unicode=True, width=1000), encoding='utf-8')
     load_record(record_path)  # still a record

@@ -3,6 +3,38 @@
 piclas-db starts with version 0.1.0. The minor version (0.x.0) is incremented with each development step until the tool is
 feature complete, which will be released as version 1.0.0. The version is defined in `pyproject.toml` only.
 
+## 0.75.0
+
+* `literature set`: `mass_amu`, `target_mass_amu` (as numbers) and `energy_unit`; a laboratory energy frame (`frame=lab`) needs the
+  masses, so a formula in the laboratory frame (Janev et al. 2003) can be completed by command
+* Docs: Janev Eq. 209 is on PDF page 87 (was 85)
+* Picture of a dry run: the y axis spans at most six decades below the maximum (a fit formula's steep onset stretched it over
+  fifty); the first label is the first point above zero; labels within 1.3 decades are stacked
+
+## 0.74.1
+
+* Picture of a dry run: a series has its first point, maximum, last point and a few in between labelled with row number and values as
+  printed (paper units), placed inwards and stacked when close; a rate table's ratio panel is labelled with the ratio at 1000 and
+  30000 K for rows with other values
+
+## 0.74.0
+
+* `literature add -n` draws what it checked into `<name>.check.pdf` next to the record: a series as sigma(E) in PICLas units, with
+  `--compare` the database's dataset of the same assignment underneath (`--compare` now works for series too); a rate table as
+  k(T_x) per reaction, one page each, with `--compare` the database's reaction dashed and the ratio database/paper below
+
+## 0.73.0
+
+* `extract --table` for data tables: the table as printed is the raw copy `<table>-raw.csv` with its record (was `<table>-table.csv`
+  without one), named and stored like the raw copy of a rate table; each series records `derived_from` it, and `next:` lists it
+  first; its dry run counts its rows (said 0). Tables of fit parameters keep `<table>-table.csv` (they are the dataset)
+
+## 0.72.0
+
+* `extract --table` for data tables: colored output like the rate tables; per series the header, what to check (an error
+  column, flagged with the command to delete it; a power of ten the text layer garbled in the unit; the missing assignment), each
+  with its command, and under `next:` the commands to check and store the series to keep
+
 ## 0.71.1
 
 * `literature add -n --compare`: a record whose chemistry model the database does not have (Park 1990) is compared with all models,

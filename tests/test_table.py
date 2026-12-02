@@ -143,10 +143,15 @@ def test_command(paper: pathlib.Path, tmp_path: pathlib.Path, monkeypatch: pytes
     assert main(['import', str(paper), '--literature', 'test-2008', '--doi', '10.0000/test']) == 0
     output = tmp_path / 'work'
     assert main(['extract', 'test-2008', '--page', '1-2', '--table', '3', '--by', 'tester', '-o', str(output)]) == 0
-    assert (output / 'table3-table.csv').read_text().startswith('Energy')
+    assert (output / 'table3-raw.csv').read_text().startswith('Energy')  # the raw copy, named like that of a rate table
+    raw = yaml.safe_load((output / 'table3-raw.extraction.yaml').read_text())
+    assert raw['raw_table'] is True and raw['data'] == 'table3-raw.csv'
     record = yaml.safe_load((output / 'table3-c1.extraction.yaml').read_text())
+    assert record['derived_from'].startswith('literature/test-2008/table3-raw@')
     assert record['method'] == 'text' and record['source']['table'] == '3' and record['source']['page'] == '1, 2'
     assert record['columns']['cross_section']['unit'] == '1e-16 cm^2'
+    assert main(['literature', 'add', '-n', str(output / 'table3-c1.extraction.yaml')]) == 0  # the dry run draws the series
+    assert (output / 'table3-c1.check.pdf').read_bytes().startswith(b'%PDF')
     assert main(['literature', 'add', str(output / 'table3-c1.extraction.yaml')]) == 0
     data = read_extraction(find_extraction(Store(tmp_path / 'store'), 'test-2008/table3-c1'))
     assert np.allclose(data[:, 1], np.array([1.25, 2.5, 0.0565, 9.7e-7, 3.75, 4.5]) * 1e-20)
@@ -161,6 +166,8 @@ def test_redo_table(paper: pathlib.Path, tmp_path: pathlib.Path, monkeypatch: py
     assert main(['import', str(paper), '--literature', 'test-2008', '--doi', '10.0000/test']) == 0
     output = tmp_path / 'work'
     assert main(['extract', 'test-2008', '--page', '1-2', '--table', '3', '-o', str(output)]) == 0
+    assert main(['literature', 'add', '-n', str(output / 'table3-c1.extraction.yaml')]) == 0  # the dry run draws the series
+    assert (output / 'table3-c1.check.pdf').read_bytes().startswith(b'%PDF')
     assert main(['literature', 'add', str(output / 'table3-c1.extraction.yaml')]) == 0
     capsys.readouterr()
     assert main(['extract', '--redo', 'test-2008/table3-c1', '-o', str(tmp_path / 'redo')]) == 0
@@ -411,3 +418,20 @@ def test_rates_for_some_rows(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyP
     assert rows == ['1M', '2F'] and 'only rows 1M, 2F of table 2 entered' in (work / 'table2-rates-air.extraction.yaml').read_text()
     assert main(['extract', 'test-2008', '--page', '1', '--table', '2', '--rates', 'air', '--rows', '1M,9X', '-o', str(tmp_path / 'w2'), '--by', 'tester']) == 1
     assert 'row(s) 9X not in table 2 (its rows: 1M, 1MB, 2F)' in capsys.readouterr().out
+
+
+def test_series_report(tmp_path: pathlib.Path) -> None:
+    """extract --table for a data table: error columns flagged with the command to delete them, a garbled power of ten in the unit,
+    the missing assignment, and the next commands for the series to keep"""
+    from piclas_db.commands.extract import series_report  # noqa: PLC0415
+    from piclas_db.extract.table import Table  # noqa: PLC0415
+
+    table = Table('4', 'Table 4', [8], ['E (eV)', 'Measured cross section Q (10-"cm2)', 'Total error in Q (%)'], [], 'text')
+    records = [
+        {'columns': {'energy': {'unit': 'eV'}, 'cross_section': {'unit': 'cm^2'}}, 'quantity': {'assignment': {}}},
+        {'columns': {'energy': {'unit': 'eV'}, 'cross_section': {'unit': '1e-16 cm^2'}}, 'quantity': {'assignment': {}}},
+    ]
+    report = series_report(tmp_path, table, [('table4-c1', 1, 103, records[0]), ('table4-c2', 2, 103, records[1])])
+    assert 'table4-c2: 103 values, an error column' in report and f'rm {tmp_path}/table4-c2.csv' in report
+    assert 'power of ten the text layer garbled' in report and 'no assignment yet' in report
+    assert f'piclas-db literature add -n {tmp_path}/table4-c1.extraction.yaml' in report and 'table4-c2.extraction.yaml\n    piclas-db literature add' not in report

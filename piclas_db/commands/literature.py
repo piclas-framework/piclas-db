@@ -335,8 +335,22 @@ def check_only(store: Store, record_path: pathlib.Path, compare: Optional[str]) 
     record, data_path, table = check_extraction(store, record_path)
     paper, name = record['source']['paper'], record['name']
     if not record.get('rate_table'):
-        rows = len(table.energy) if not record.get('parameter_table') else record.get('result', {}).get('rows')
+        rows = len(table.energy) if not (record.get('parameter_table') or record.get('raw_table')) else record.get('result', {}).get('rows')  # tables: counted by the check
         print(f'valid: literature/{paper}/{name} ({rows} rows) would be stored (dry run, nothing stored)')
+        if not (record.get('parameter_table') or record.get('raw_table')) and len(table.energy):  # a series or formula: its picture
+            from piclas_db.check_plot import series_pdf  # noqa: PLC0415
+            from piclas_db.common.style import styled  # noqa: PLC0415
+            from piclas_db.literature import to_si  # noqa: PLC0415
+
+            database = None
+            if compare:
+                from piclas_db.readers import read_database  # noqa: PLC0415
+
+                database = read_database(compare)
+            path, shown = series_pdf(record_path, record, to_si(record, table), database, (table.energy, table.cross_section))
+            print(styled(f'  picture: {path}', 'quiet') + (styled(f' (with {shown} of {compare}, dashed)', 'quiet') if shown else ''))
+            if compare and not shown:
+                print(styled(f'  {compare} has no dataset with this assignment to draw beside it', 'quiet'))
         print('\n'.join(store_hint(record_path, record)))
         return 0
     unit = str(((record.get('columns') or {}).get('rate') or {}).get('unit'))
@@ -379,6 +393,11 @@ def check_only(store: Store, record_path: pathlib.Path, compare: Optional[str]) 
         summary = [paint(f'{counts["same"]} row(s) with the same values (=)', 'green', color), paint(others, 'dim' if not compared_model else 'red', color)]
         print(f'{compare}: ' + ', '.join(summary) + f', {counts["absent"]} reaction(s) not in the database{" model " + str(compared_model) if compared_model else ""} (–)')
         print('\n'.join(legend(color)))
+    from piclas_db.check_plot import rates_pdf  # noqa: PLC0415
+    from piclas_db.common.style import styled  # noqa: PLC0415
+
+    path = rates_pdf(record_path, record, rate_rows, unit, database, compared_model)
+    print(styled(f'  picture: {path} (k(T_x) per reaction, one page each' + (', the database dashed' if database is not None else '') + ')', 'quiet'))
     print('\n'.join(store_hint(record_path, record)))
     return 0
 
@@ -423,7 +442,7 @@ def run(args: argparse.Namespace) -> int:
             print(f'  piclas-db literature add {record_file}')
         elif args.action == 'set':
             if len(args.arguments) < 2:
-                raise LiteratureError('usage: piclas-db literature set RECORD.yaml FIELD=VALUE ... (chemistry_model, unit, mixture, method, pair, kind, key, frame)')
+                raise LiteratureError('usage: piclas-db literature set RECORD.yaml FIELD=VALUE ... (chemistry_model, unit, mixture, method, pair, kind, key, frame, mass_amu, target_mass_amu, energy_unit)')
             from piclas_db.common.style import marked  # noqa: PLC0415
 
             for line in set_fields(pathlib.Path(args.arguments[0]), args.arguments[1:]):
