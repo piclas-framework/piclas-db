@@ -26,7 +26,7 @@ from typing import Optional
 # ==================================================================================================================================
 
 # 'dim' is gray (bright black, 90) rather than the faint attribute (2), which some terminals and color schemes do not show
-COLORS = {'red': '31', 'green': '32', 'yellow': '33', 'blue': '34', 'magenta': '35', 'cyan': '36', 'dim': '90', 'bold': '1', 'alert': '97;41'}
+COLORS = {'red': '31', 'green': '32', 'yellow': '33', 'blue': '34', 'magenta': '35', 'cyan': '36', 'dim': '90', 'bold': '1', 'alert': '97;41', 'value': '1;33'}
 HIGHLIGHT = r'[^\s:;(]+ vs\. [^\s;)]+'  # 'X vs. Y' in a comparison: the two values that differ (alert: white on red)
 MIN_WIDTH = 8
 

@@ -1,6 +1,6 @@
 # Step-by-step download instructions per provider, shown by 'piclas-db guide'.
 # Websites change: the steps describe the current navigation, the downloaded file is always checked by 'piclas-db import'.
-# Placeholders: {databases}, {species}, {spectrum}, {permlinks}
+# Placeholders: {databases}, {projectile}, {species}, {spectrum}, {permlinks} (highlighted in the output: they differ per dataset)
 lxcat:
   name: LXCat (www.lxcat.net)
   terms: >
@@ -10,7 +10,8 @@ lxcat:
     - Open https://www.lxcat.net and go to the data center for scattering cross sections (https://fr.lxcat.net/data/set_type.php).
     - Select "Scattering Cross Sections" and press "Next".
     - "Deselect all databases (minus button), then select: {databases}. Press \"Next\"."
-    - "Select the species: {species}. Press \"Next\"."
+    - "Select the species. They are grouped by projectile: first {projectile} (electron scattering; ions such as Ar+, He+, Xe+ are
+      the ion data of a database), then the target {species}. Press \"Next\"."
     - Keep all processes selected (or select the ones you need) and press "Next".
     - Download the data in text format ("Download data"), save the file e.g. in ~/Downloads.
     - "Database pages: {permlinks}"

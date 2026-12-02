@@ -44,6 +44,7 @@ def build_parser() -> argparse.ArgumentParser:
             sub.add_argument('requirements', nargs='*', metavar='PROVIDER/DATASET', help='original files, e.g. lxcat/biagi-v7.1/ar or nist-asd/levels/arion1')
             sub.add_argument('--recipe', help='show the instructions for the files of this recipe that are missing in the store')
             sub.add_argument('--all', action='store_true', help='with --recipe: all files of the recipe, also those in the store')
+            sub.add_argument('--color', choices=['auto', 'always', 'never'], default=None, help='colors: auto (on a terminal, default), always (also into a pipe), never')
             sub.add_argument('--store', help='local store (default: $PICLAS_DB_STORE or ~/.local/share/piclas-db/store)')
             sub.add_argument('--offline', action='store_true', help='do not update the store from the private repository')
         elif name == 'rebuild':

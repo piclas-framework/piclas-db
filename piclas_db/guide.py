@@ -17,6 +17,7 @@
 # ----------------------------------------------------------------------------------------------------------------------------------
 import importlib.resources
 import re
+from collections.abc import Callable
 from functools import cache
 
 # ----------------------------------------------------------------------------------------------------------------------------------
@@ -49,13 +50,22 @@ def spectrum(species: str) -> str:
     return f'{element} {ROMAN[charge]}' if charge < len(ROMAN) else species
 
 
+MOLECULES = {'co2': 'CO2', 'co': 'CO', 'n2': 'N2', 'o2': 'O2', 'h2': 'H2', 'no': 'NO', 'ch4': 'CH4', 'h2o': 'H2O', 'n2o': 'N2O', 'no2': 'NO2', 'sf6': 'SF6', 'cf4': 'CF4'}
+
+
+def formula(name: str) -> str:
+    """A species as LXCat lists it, from the lower-case name of a dataset: 'co2' -> 'CO2', 'h2' -> 'H2', 'ar' -> 'Ar'"""
+    return MOLECULES.get(name.lower(), name.capitalize())
+
+
 def placeholders(requirement: Requirement) -> dict[str, str]:
     if requirement.provider == 'lxcat':
         databases, _, species = requirement.dataset.partition('/')
         names = [name.capitalize() for name in databases.split('+')]
         return {
             'databases': ', '.join(names),
-            'species': ', '.join(part.capitalize() if len(part) <= 2 else part for part in species.split('+')),
+            'projectile': 'e',
+            'species': ', '.join(formula(part) for part in species.split('+')),
             'permlinks': ', '.join(f'https://www.lxcat.net/{name}' for name in names),
         }
     if requirement.provider == 'nist-asd':
@@ -66,16 +76,19 @@ def placeholders(requirement: Requirement) -> dict[str, str]:
 
 
 def guide(requirement: Requirement) -> list[str]:
-    """Lines of the instructions for one original file"""
+    """Lines of the instructions for one original file; the parts that differ per dataset (database, species, spectrum, links) are
+    highlighted (colors: common/style.py)"""
+    from piclas_db.common.style import styled  # noqa: PLC0415
+
     provider = guides().get(requirement.provider, guides()['custom'])
     values = placeholders(requirement)
-    lines = [f'{requirement} ({provider["name"]})']
+    lines = [styled(str(requirement), 'heading') + styled(f' ({provider["name"]})', 'quiet')]
     for number, step in enumerate(provider['steps'], start=1):
-        lines.append(f'  {number}. {fill(step, values)}')
-    lines.append(f'  Terms: {" ".join(provider["terms"].split())}')
+        lines.append(f'  {number}. {fill(" ".join(str(step).split()), values, lambda value: styled(value, "value"))}')
+    lines.append(styled(f'  Terms: {" ".join(provider["terms"].split())}', 'quiet'))
     return lines
 
 
-def fill(text: str, values: dict[str, str]) -> str:
-    """Replace the {placeholders} that have a value, keep the others"""
-    return re.sub(r'\{(\w+)\}', lambda match: values.get(match.group(1), match.group(0)), text)
+def fill(text: str, values: dict[str, str], mark: Callable[[str], str] = lambda value: value) -> str:
+    """Replace the {placeholders} that have a value (passed through mark, e.g. to highlight them), keep the others"""
+    return re.sub(r'\{(\w+)\}', lambda match: mark(values[match.group(1)]) if match.group(1) in values else match.group(0), text)

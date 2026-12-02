@@ -21,6 +21,7 @@
 | heading | bold | the subject of a block: a table, a paper |
 | quiet | gray | details: file names, counts, borders, already done |
 | alert | white on red | the two values that differ ('X vs. Y') in a comparison |
+| value | bold yellow | what differs per case in instructions (database, species, link): what to select or type |
 
 Colors only on a terminal, not with NO_COLOR; --color always/never or FORCE_COLOR decide otherwise (common/table.py)."""
 
@@ -30,7 +31,7 @@ Colors only on a terminal, not with NO_COLOR; --color always/never or FORCE_COLO
 from piclas_db.common.table import paint, use_color
 # ==================================================================================================================================
 
-ROLES = {'ok': 'green', 'check': 'yellow', 'error': 'red', 'command': 'cyan', 'heading': 'bold', 'quiet': 'dim', 'alert': 'alert'}
+ROLES = {'ok': 'green', 'check': 'yellow', 'error': 'red', 'command': 'cyan', 'heading': 'bold', 'quiet': 'dim', 'alert': 'alert', 'value': 'value'}
 MARKS = {'ok': '✓', 'check': '!', 'error': '✗'}
 
 

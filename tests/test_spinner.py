@@ -87,3 +87,18 @@ def test_progress_with_time(capsys: pytest.CaptureFixture[str]) -> None:
     assert capsys.readouterr().err == ''
     assert (elapsed_text(42), elapsed_text(185)) == ('42 s', '3:05 min')
     assert (page_text([6, 7]), page_text([3, 5]), page_text([9])) == ('6-7', '3,5', '9')
+
+
+def test_guide_lxcat() -> None:
+    """The LXCat guide: species as LXCat lists them (CO2, not co2), the projectile step, the varying parts highlighted"""
+    from piclas_db.guide import formula, guide  # noqa: PLC0415
+    from piclas_db.resolve import Requirement  # noqa: PLC0415
+
+    assert [formula(name) for name in ('co2', 'h2', 'ar', 'xe', 'n2')] == ['CO2', 'H2', 'Ar', 'Xe', 'N2']
+    text = '\n'.join(guide(Requirement('lxcat', 'phelps/co2')))
+    assert 'first e (electron scattering' in text and 'then the target CO2' in text and 'select: Phelps' in text
+    table.COLOR_MODE['mode'] = 'always'
+    try:
+        assert '\x1b[1;33mCO2\x1b[0m' in '\n'.join(guide(Requirement('lxcat', 'phelps/co2')))
+    finally:
+        table.COLOR_MODE['mode'] = 'auto'

@@ -76,7 +76,7 @@ lxcat/biagi-v7.1+phelps/ar (LXCat (www.lxcat.net))
   1. Open https://www.lxcat.net and go to the data center for scattering cross sections (https://fr.lxcat.net/data/set_type.php).
   2. Select "Scattering Cross Sections" and press "Next".
   3. Deselect all databases (minus button), then select: Biagi-v7.1, Phelps. Press "Next".
-  4. Select the species: Ar. Press "Next".
+  4. Select the species. They are grouped by projectile: first e (electron scattering; ions such as Ar+, He+, Xe+ are the ion data of a database), then the target Ar. Press "Next".
   5. Keep all processes selected (or select the ones you need) and press "Next".
   6. Download the data in text format ("Download data"), save the file e.g. in ~/Downloads.
   ...

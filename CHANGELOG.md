@@ -3,6 +3,12 @@
 piclas-db starts with version 0.1.0. The minor version (0.x.0) is incremented with each development step until the tool is
 feature complete, which will be released as version 1.0.0. The version is defined in `pyproject.toml` only.
 
+## 0.76.3
+
+* `guide`: the LXCat species step names the projectile first (e, then the target; LXCat lists ion data such as Ar+, He+, Xe+ beside
+  it); species as LXCat writes them (CO2, N2, not co2); the parts that differ per dataset (database, species, links) highlighted
+  in bold yellow (color role `value`); `--color` for `guide`
+
 ## 0.76.2
 
 * `literature list`: DOI and citation in two columns (DOI gray); the citation gives way first in a narrow terminal (cut with …), so the
