@@ -573,6 +573,31 @@ def check_only(store: Store, record_path: pathlib.Path, compare: Optional[str]) 
     return 0
 
 
+def fill_from_pages(paper: StoreEntry, attributes: list[str], record: dict) -> str:
+    """CSV rows read from the text of web pages saved as PDF (CCCBDB, NIST-JANAF; template --fill), printed as a table with the
+    notes on what was chosen; the record notes that piclas-db read them"""
+    import csv  # noqa: PLC0415
+    import io  # noqa: PLC0415
+
+    from piclas_db.common.style import marked, styled  # noqa: PLC0415
+    from piclas_db.common.table import Row, render, use_color  # noqa: PLC0415
+    from piclas_db.extract.web_pages import fill_rows  # noqa: PLC0415
+
+    rows, notes = fill_rows(paper.path, attributes)
+    if not rows:
+        raise LiteratureError(f'--fill: no CCCBDB or NIST-JANAF page with {", ".join(attributes)} found in {paper.path.name} (other pages: type the values by hand)')
+    print(styled(f'read from {paper.path.name} (the text of the saved pages): {len(rows)} row(s)', 'heading'))
+    print('\n'.join(render(['Row', 'Species', *attributes], [Row(row, [None, 'bold']) for row in rows], color=use_color())))
+    for note in notes:
+        print('  ' + marked(note, 'check'))
+    print(marked('a reading by piclas-db: compare it with your own reading of the pages (literature compare), as a second reading', 'check'))
+    record.setdefault('notes', [])
+    record['notes'] = [*([record['notes']] if isinstance(record['notes'], str) else record['notes']), 'values read by piclas-db from the text of the saved pages (template --fill)', *notes]
+    out = io.StringIO()
+    csv.writer(out, lineterminator='\n').writerows(rows)
+    return out.getvalue()
+
+
 def run(args: argparse.Namespace) -> int:
     """Data from papers: create entry templates, store extractions with their record, review them, list them"""
     store = Store(args.store)
@@ -622,11 +647,17 @@ def run(args: argparse.Namespace) -> int:
                 for key in ('columns', 'quantity'):
                     record.pop(key, None)
                 record.update(species_record(attributes, constants))
-                data_file.write_text(f'# one row per species of the table, PICLas names (N2, O2, Ar, CO2); empty cell: not given\nrow,species,{",".join(attributes)}\n')
+                text = f'# one row per species of the table, PICLas names (N2, O2, Ar, CO2); empty cell: not given\nrow,species,{",".join(attributes)}\n'
+                if args.fill:
+                    text += fill_from_pages(known[paper_name], attributes, record)
+                data_file.write_text(text)
             else:
                 data_file.write_text(CSV_TEMPLATE)
             record_file.write_text(yaml.safe_dump(record, sort_keys=False, allow_unicode=True, width=1000))
-            print(f'Enter the values in {data_file}, complete {record_file} (units, created.by, quantity, accuracy), then:')
+            if getattr(args, 'fill', False) and args.species_parameters:
+                print(f'Check the values in {data_file} against the pages (compare with your own reading: literature compare), then:')
+            else:
+                print(f'Enter the values in {data_file}, complete {record_file} (units, created.by, quantity, accuracy), then:')
             print(f'  piclas-db literature add {record_file}')
         elif args.action == 'set':
             if len(args.arguments) < 2:

@@ -121,6 +121,11 @@ def build_parser() -> argparse.ArgumentParser:
                 metavar='ATTRIBUTES',
                 help='template: a table of species parameters, one row per species, with these PICLas attributes as columns (e.g. dref or omega,alpha; dref, Tref, omega, alpha)',
             )
+            sub.add_argument(
+                '--fill',
+                action='store_true',
+                help='template --species-parameters: fill the CSV from the text of web pages saved as PDF (CCCBDB vibrations and rotational constants, NIST-JANAF tables); a reading to compare with your own',
+            )
             sub.add_argument('--constant', action='append', default=[], metavar='ATTRIBUTE=VALUE', help='template --species-parameters: a value for every row, e.g. Tref=273 (the reference temperature of the table)')
             sub.add_argument('--parameters-from', metavar='PAPER/TABLE', help='template --formula: parameters from a stored parameter table')
             sub.add_argument('--column', help='template --formula: column of the parameter table (header text or number, 1 = first value column)')

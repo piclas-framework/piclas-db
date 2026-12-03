@@ -28,6 +28,8 @@ from typing import Optional
 # ----------------------------------------------------------------------------------------------------------------------------------
 from piclas_db.sources.own import OwnDataError, is_own_data, parse_own_data
 from piclas_db.sources.atct import ATcTError, is_atct, parse_atct
+from piclas_db.sources.cccbdb import CCCBDBError, is_cccbdb, parse_cccbdb
+from piclas_db.sources.janaf import JANAFError, is_janaf, parse_janaf
 from piclas_db.sources.lxcat import LXCatFile, compare, is_lxcat, is_lxcat_xml, parse_lxcat, parse_lxcat_xml, validate, zip_texts
 from piclas_db.sources.nist import is_nist_levels, parse_nist_levels
 # ==================================================================================================================================
@@ -216,6 +218,35 @@ def identify(
             dataset=f'levels/{slug(name)}',
             species=[name],
             details={'unit': parsed_levels.unit, 'levels': len(parsed_levels.levels), 'rows skipped': parsed_levels.skipped} | ({'ionization limit': parsed_levels.limit} if parsed_levels.limit is not None else {}),
+        )
+
+    if is_janaf(text):
+        try:
+            table = parse_janaf(text)
+        except JANAFError as e:
+            raise IdentifyError(f'NIST-JANAF table cannot be read: {e}') from e
+        found = re.search(r'([A-Za-z]{1,2}-\d{3})', path.name)
+        if not found:
+            raise IdentifyError(f'NIST-JANAF table: the table ID is not in the text, name the file with it (e.g. Fe-008.txt for {table.formula})')
+        return Identified(
+            provider='nist-janaf',
+            kind='species',
+            dataset=found.group(1).lower(),
+            species=[table.species],
+            details={'table': found.group(1).capitalize(), 'name': table.name, 'formula': table.formula, 'delta-f H 298.15 K': table.heat_298},
+        )
+
+    if is_cccbdb(text):
+        try:
+            page = parse_cccbdb(text)
+        except CCCBDBError as e:
+            raise IdentifyError(f'CCCBDB page cannot be read: {e}') from e
+        return Identified(
+            provider='cccbdb',
+            kind='species',
+            dataset=slug(page.species),
+            species=[page.species],
+            details={'formula': page.formula, 'name': page.name, 'state': page.state, 'modes': len(page.modes), 'rotational constants': len(page.rotations)},
         )
 
     raise IdentifyError('not recognized as LXCat or NIST ASD download (use --custom NAME to store other data)')

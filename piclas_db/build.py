@@ -530,14 +530,21 @@ def add_species_parameters(database: Database, selection: SpeciesParameterSelect
     source = selection.source
     entry = entries[str(source)]
     assert entry is not None
-    record = entry.meta.get('extraction') or {}
-    status = str((record.get('review') or {}).get('status') or 'pending')
+    if entry.meta.get('provider') in ('cccbdb', 'nist-janaf'):  # a page of a database (NIST CCCBDB, NIST-JANAF), not an extraction to review
+        from piclas_db.species_tables import database_table  # noqa: PLC0415
+
+        record, rows = database_table(str(entry.meta.get('provider')), [entry])
+        status = 'approved'
+    else:
+        record = entry.meta.get('extraction') or {}
+        status = str((record.get('review') or {}).get('status') or 'pending')
+        rows = read_species_table(entry.path.read_text(encoding='utf-8'))
     if status != 'approved' and not allow_unreviewed:
         raise BuildError(f'{source}: review status {status} (approve it with piclas-db literature review, or build with --allow-unreviewed)')
     wanted_species = selection.species
     wanted_attributes = selection.attributes
     citation = f'{record.get("source", {}).get("reference") or source}' + (f', Table {record["source"]["table"]}' if record.get('source', {}).get('table') else '')
-    for row in read_species_table(entry.path.read_text(encoding='utf-8')):
+    for row in rows:
         if wanted_species and row.species not in wanted_species:
             continue
         species = database.species.get(row.species)

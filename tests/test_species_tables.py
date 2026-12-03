@@ -167,7 +167,7 @@ def test_polyatomic_and_heats() -> None:
     assert len(vib) == 9 and vib[1] == pytest.approx(1500 * 1.438777) and moments[0] == pytest.approx(2.799275e-44 / 520.0)  # h/(8 pi^2 c B)
     stored = as_value(np.array([1500 * 1.438777, 2900 * 1.438777] + [1500 * 1.438777] + [3000 * 1.438777] * 3 + [1300 * 1.438777] * 3))
     assert stored is not None and compare(stored, vib) == 'match'  # another order: compared sorted
-    assert compare([1.0, 2.0], [1.0, 2.0, 3.0]) == 'differs' and formatted([2206.0, 2206.0, 4342.0]) == '2206×2 4342'
+    assert compare([1.0, 2.0], [1.0, 2.0, 3.0]) == 'differs' and formatted([2206.0, 2206.0, 4342.0]) == '2206×2 4342' and formatted(49969.87) == '49970' and formatted(5.247e-47) == '5.247e-47'
     heats = read_species_table('row,species,dfH_298,dfH_298_electron\nFe,Fe,415.47,\nFe+,FeIon1,,1180.0\n')
     assert si_values({}, heats[0]) == pytest.approx({'HeatOfFormation_K': 415.47 / 8.314462618e-3})
     assert si_values({}, heats[1])['HeatOfFormation_K'] == pytest.approx(1180.0 / 8.314462618e-3 - 2.5 * 298.15)  # thermal electron -> ion convention

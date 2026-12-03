@@ -3,6 +3,39 @@
 piclas-db starts with version 0.1.0. The minor version (0.x.0) is incremented with each development step until the tool is
 feature complete, which will be released as version 1.0.0. The version is defined in `pyproject.toml` only.
 
+## 0.93.1
+
+* species tables: large values without exponent (`HeatOfFormation_K` 49970 instead of 4.997e+04) in `rebuild --explain` and
+  `literature add -n --compare`
+
+## 0.93.0
+
+* NIST-JANAF as a source piclas-db downloads itself (`sources/janaf.py`): `piclas-db fetch --need nist-janaf/fe-008` stores the
+  table as tab-delimited text (tables/Fe-008.txt) unchanged; a downloaded file named with its table ID is recognized by `import`
+* the JANAF tables in the store are one species table `nist-janaf/tables` for `rebuild --explain` (delta-f H at 298.15 K →
+  `HeatOfFormation_K`; ions from the thermal electron convention to the ion convention); recipes take them with
+  `species_parameters: - source: nist-janaf/fe-008`
+* `guide nist-janaf`: a selection list (fe-008, fe-009), automatic download
+
+## 0.92.0
+
+* NIST CCCBDB as a source piclas-db downloads itself (`sources/cccbdb.py`): `piclas-db fetch --need cccbdb/ch4` stores the page
+  of experimental data (exp2x.asp?casno=<CAS>&charge=<charge>; an ion has the CAS number of its neutral species, the charge
+  selects it) unchanged; known: ch2, ch3, ch4, co2, hcn, h3ion1; a page saved by hand (HTML) is recognized by `import`
+* the CCCBDB pages in the store are one species table `cccbdb/experimental` for `rebuild --explain` (vib_modes, rot_constants:
+  `CharaTempVib`, `CharaTempRot`, `MomentOfInertia`); recipes take them with `species_parameters: - source: cccbdb/ch4` (a database
+  page: no review)
+* `guide cccbdb`: a selection list of the known species (automatic download)
+
+## 0.91.0
+
+* `literature template ... --species-parameters ... --fill`: the CSV filled from the text of web pages saved as PDF
+  (`extract/web_pages.py`): CCCBDB experimental vibrational frequencies (column Fundamental, degeneracy from the symmetry: E, Π ×2,
+  T ×3) and rotational constants (the first row of a formula, the others named in a note; only B of a non-linear molecule: a
+  spherical top, B ×3), NIST-JANAF tables (delta-f H at 298.15 K; ions into `dfH_298_electron`); the rows are shown as a table,
+  the choices as notes (also in the record): a reading to compare with one by hand (`literature compare`)
+* `guide`: providers `cccbdb` and `nist-janaf` (save the pages as PDF, import, `--fill`, check, store)
+
 ## 0.90.0
 
 * species tables, polyatomic molecules: columns with several values (`vib_modes`: fundamentals in cm⁻¹, `1534x2` for degenerate

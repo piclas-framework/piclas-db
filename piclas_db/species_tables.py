@@ -107,13 +107,19 @@ def as_value(stored: object) -> Optional[Value]:
     return float(array[0]) if array.size == 1 else [float(item) for item in array]
 
 
+def number_text(value: float) -> str:
+    """4 significant digits; large numbers without exponent (49970 instead of 4.997e+04), small ones with (5.247e-47)"""
+    text = f'{value:.4g}'
+    return f'{value:.0f}' if 'e+' in text else text
+
+
 def formatted(value: Value, scale: float = 1.0) -> str:
     """4.17, or the values of a list with degenerate ones counted: '4195 2206×2 4342×3'"""
     if not isinstance(value, list):
-        return f'{value / scale:.4g}'
+        return number_text(value / scale)
     parts: list[list] = []
     for item in value:
-        text = f'{item / scale:.4g}'
+        text = number_text(item / scale)
         if parts and parts[-1][0] == text:
             parts[-1][1] += 1
         else:
@@ -251,9 +257,11 @@ class StoredTable:
     record: dict
     rows: list[SpeciesRow]
 
+    label: str = ''  # name of a table made of several store files (cccbdb/experimental); default: the dataset of the entry
+
     @property
     def name(self) -> str:
-        return str(self.entry.meta.get('dataset'))
+        return self.label or str(self.entry.meta.get('dataset'))
 
     def citation(self, row: SpeciesRow) -> str:
         source = self.record.get('source') or {}
@@ -270,7 +278,46 @@ def stored_species_tables(store: Store) -> list[StoredTable]:
         record = entry.meta.get('extraction') or {}
         if record.get('species_table'):
             tables.append(StoredTable(entry, record, read_species_table(entry.path.read_text(encoding='utf-8'))))
+    for provider, label in DATABASES.items():
+        pages = [entry for entry in store.entries() if entry.meta.get('provider') == provider]
+        if pages:
+            record, rows = database_table(provider, pages)
+            tables.append(StoredTable(pages[0], record, rows, label=label))
     return tables
+
+
+DATABASES = {'cccbdb': 'cccbdb/experimental', 'nist-janaf': 'nist-janaf/tables'}  # providers of species pages -> table in explain
+
+
+def database_table(provider: str, entries: list[StoreEntry]) -> tuple[dict, list[SpeciesRow]]:
+    """Pages of a database in the store (CCCBDB, NIST-JANAF) as one species table"""
+    if provider == 'cccbdb':
+        return cccbdb_table(entries)
+    from piclas_db.sources.janaf import REFERENCE, parse_janaf  # noqa: PLC0415
+
+    rows = []
+    for entry in sorted(entries, key=lambda item: str(item.meta.get('dataset'))):
+        table = parse_janaf(entry.path.read_text(encoding='utf-8'))
+        rows.append(SpeciesRow(str(entry.meta.get('table') or entry.meta.get('dataset')), table.species, {table.column: float(table.heat_298)}))
+    return {'columns': {'dfH_298': {'unit': 'kJ/mol'}, 'dfH_298_electron': {'unit': 'kJ/mol'}}, 'constants': {}, 'source': {'reference': f'{REFERENCE}, delta-f H at 298.15 K'}}, rows
+
+
+def cccbdb_table(entries: list[StoreEntry]) -> tuple[dict, list[SpeciesRow]]:
+    """NIST CCCBDB pages in the store as one species table (one row per species: vib_modes, rot_constants in cm⁻¹); the newest
+    page of a species"""
+    from piclas_db.sources.cccbdb import RELEASE, parse_cccbdb, species_values  # noqa: PLC0415
+
+    newest: dict[str, StoreEntry] = {}
+    for entry in sorted(entries, key=lambda item: str(item.meta.get('retrieved') or '')):
+        newest[str(entry.meta.get('dataset'))] = entry
+    rows = []
+    for entry in newest.values():
+        page = parse_cccbdb(entry.path.read_text(encoding='utf-8'))
+        cells, _ = species_values(page)
+        text = ','.join(['row', 'species', *cells]) + '\n' + ','.join([f'{page.formula} {page.state}'.strip(), page.species, *cells.values()]) + '\n'
+        rows += read_species_table(text) if cells else []
+    record = {'columns': {'vib_modes': {'unit': 'cm-1'}, 'rot_constants': {'unit': 'cm-1'}}, 'constants': {}, 'source': {'reference': f'{RELEASE}, experimental data'}}
+    return record, rows
 
 
 ROUNDING_LIMIT = 0.02  # at most 2 % apart: a value rounded to two or more digits (2.6 from 2.618); 4 from 4.07 is not "rounded"

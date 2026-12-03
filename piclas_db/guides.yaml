@@ -45,7 +45,7 @@ nist-asd:
     - 'energy levels of atoms and atomic ions (also fetched automatically: piclas-db fetch), built into the electronic levels'
   not_yet:
     - spectral lines, transition probabilities
-    - 'molecules (not in the ASD; molecular constants: own data)'
+    - 'molecules (not in the ASD; molecular constants: Huber & Herzberg 1979 as literature, polyatomic molecules: guide cccbdb)'
   terms: >
     NIST Standard Reference Data are copyrighted by the U.S. Secretary of Commerce; redistribution requires permission. Download
     the levels yourself and cite the database.
@@ -112,6 +112,56 @@ atct:
   steps:
     - "Usually not needed: piclas-db fetch --need {dataset} downloads the ATcT entry."
     - "By hand: open https://atct.anl.gov, search the species, save the page of the species and import it: piclas-db import <file> -n"
+cccbdb:
+  name: CCCBDB
+  url: https://cccbdb.nist.gov
+  description: NIST CCCBDB, experimental vibrational frequencies and rotational constants of polyatomic molecules
+  dataset: {ask: 'species, PICLas name in lower case (e.g. ch4, h3ion1)', example: ch4}
+  automatic:  # piclas-db downloads these itself (piclas-db fetch); the guide offers a selection list
+    dataset: '{item}'
+    ask: 'species, PICLas names in lower case separated by blanks (known to piclas-db: ch2 ch3 ch4 co2 hcn h3ion1)'
+    defaults: [ch2, ch3, ch4, co2, hcn, h3ion1]
+  terms: >
+    NIST Standard Reference Database 101 (Release 22, May 2022). Cite the database and the references the page gives for each
+    value (squib, citation and DOI are on the stored page).
+  imports:
+    - "the page of experimental data of a species (exp2x.asp?casno=<CAS>&charge=<charge>, stored unchanged; fetched automatically:
+      piclas-db fetch --need cccbdb/ch4): fundamentals and rotational constants, compared by rebuild --explain and built with
+      species_parameters (source: cccbdb/ch4) into CharaTempVib, CharaTempRot and MomentOfInertia"
+    - "pages saved as PDF (the vibrations and rotational constants pages, one decimal more): imported as a paper and read with
+      literature template --fill"
+  not_yet:
+    - dissociation energies of polyatomic molecules (not in CCCBDB)
+    - species piclas-db does not know the CAS number of (save the page by hand and import it)
+  steps:
+    - "Usually not needed: piclas-db fetch --need cccbdb/{dataset} downloads the page (an ion has the CAS number of its neutral
+      species; piclas-db sends the charge)."
+    - "By hand (a species piclas-db does not know): find its CAS number (without dashes) in https://cccbdb.nist.gov/inchix.asp, open
+      https://cccbdb.nist.gov/exp2x.asp?casno=<CAS>&charge=<charge>, save it as \"Webpage, HTML only\" and import it: piclas-db import <file>.html"
+    - "Note: this page gives the fundamentals in whole cm⁻¹; the vibrations page (expvibs1x.asp) one decimal more."
+nist-janaf:
+  name: NIST-JANAF
+  url: https://janaf.nist.gov
+  description: NIST-JANAF thermochemical tables (Chase 1998), heats of formation of species ATcT does not have (Fe, Fe+)
+  dataset: {ask: 'table ID in lower case, e.g. fe-008 (Fe, gas) or fe-009 (Fe+, gas)', example: fe-008}
+  automatic:  # piclas-db downloads these itself (piclas-db fetch); the guide offers a selection list
+    dataset: '{item}'
+    ask: 'table IDs in lower case separated by blanks (index of an element: https://janaf.nist.gov/tables/Fe-index.html)'
+    defaults: [fe-008, fe-009]
+  terms: >
+    M. W. Chase Jr., NIST-JANAF Thermochemical Tables, 4th ed., J. Phys. Chem. Ref. Data Monograph 9 (1998). Cite the table and
+    its revision date (at the bottom of its HTML page, e.g. "March 1978").
+  imports:
+    - "a table as tab-delimited text (https://janaf.nist.gov/tables/Fe-008.txt, stored unchanged; fetched automatically:
+      piclas-db fetch --need nist-janaf/fe-008): delta-f H at 298.15 K, compared by rebuild --explain and built with
+      species_parameters (source: nist-janaf/fe-008) into HeatOfFormation_K; ions converted from the thermal electron convention of
+      JANAF to the ion convention of ATcT and PICLas (- 5/2 R 298.15 K per charge)"
+  not_yet:
+    - heat capacities, entropies and the other columns of the tables
+  steps:
+    - "Usually not needed: piclas-db fetch --need nist-janaf/{dataset} downloads the table."
+    - "By hand: find the table of the species in the gas phase (g) in the index of the element (e.g. https://janaf.nist.gov/tables/Fe-index.html),
+      open it, click \"Download table\" (tab-delimited text) and import the file, its name with the table ID: piclas-db import Fe-008.txt"
 nifs:
   name: NIFS
   url: https://dbshino.nifs.ac.jp

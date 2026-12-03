@@ -39,7 +39,7 @@ inline. Example:
         pair: H2-electron
         kind: REACTION
         key: H2Ion1-electron-electron
-    species_parameters:                      # species attributes from tables of papers (species parameter tables in the store)
+    species_parameters:                      # species attributes from tables of papers (species parameter tables in the store) or CCCBDB pages (cccbdb/ch4)
       - source: literature/bird-1994/tablea2-vhs
         attributes: [dref, Tref]             # optional: only these columns; species: [N2, O2] optional: only these rows
     own_data: own/piclas-parameters          # PICLas parameters of the species (own-data file in the store)
@@ -265,8 +265,8 @@ def parse_recipe(text: str, path: str) -> Recipe:
         if not isinstance(entry, dict):
             raise RecipeError(f'{context}: "source: literature/<paper>/<table>" required')
         selection = SpeciesParameterSelection(source=requirement(entry, context), attributes=[str(name) for name in entry.get('attributes') or []], species=[str(name) for name in entry.get('species') or []])
-        if selection.source.provider != 'literature':
-            raise RecipeError(f'{context}: source must be literature/<paper>/<table>')
+        if selection.source.provider not in ('literature', 'cccbdb', 'nist-janaf'):
+            raise RecipeError(f'{context}: source must be literature/<paper>/<table>, cccbdb/<species> or nist-janaf/<table>')
         recipe.species_parameters.append(selection)
     own = data.get('own_data') or []
     for number, source in enumerate([own] if isinstance(own, str) else own, start=1):

@@ -513,7 +513,15 @@ exponent), `viscosity_index` (Bird's ω of μ ∝ T^ω; PICLas's omega = index �
 1.438777 cm K (CODATA 2018). Polyatomic molecules (CCCBDB): `vib_modes` (fundamentals in cm⁻¹ separated by spaces, `1534x2`
 for a doubly degenerate mode → `CharaTempVib`), `rot_constants` (A B C in cm⁻¹, one B for a linear molecule → `CharaTempRot` and
 `MomentOfInertia` = h/(8π²cB)). Heats of formation: `dfH_298` (kJ/mol at 298.15 K, ion convention as ATcT) or `dfH_298_electron`
-(NIST-JANAF's thermal electron convention for ions, converted with −5/2 R·298.15 per charge) → `HeatOfFormation_K` = ΔfH/R. A value that holds for every row (the reference temperature of the table) is a constant of the record.
+(NIST-JANAF's thermal electron convention for ions, converted with −5/2 R·298.15 per charge) → `HeatOfFormation_K` = ΔfH/R.
+Web pages saved as PDF (CCCBDB, NIST-JANAF; `piclas-db guide cccbdb`, `guide nist-janaf`) can be read by piclas-db: `literature
+template ... --fill` writes the rows from the text of the pages and names its choices (degeneracies, the row taken of several) in
+the notes; compare this reading with one by hand (`literature compare`). NIST CCCBDB is also a source piclas-db downloads itself:
+`piclas-db fetch --need cccbdb/ch4` stores the page of experimental data of a species (ch2, ch3, ch4, co2, hcn, h3ion1); the
+pages in the store are compared by `rebuild --explain` (table `cccbdb/experimental`) and used in recipes with
+`species_parameters: - source: cccbdb/ch4`. This page gives the fundamentals in whole cm⁻¹ (the vibrations page, saved as PDF and
+read with `--fill`, one decimal more). NIST-JANAF tables likewise: `piclas-db fetch --need nist-janaf/fe-008` (tab-delimited text;
+table `nist-janaf/tables` in `rebuild --explain`; `species_parameters: - source: nist-janaf/fe-008`). A value that holds for every row (the reference temperature of the table) is a constant of the record.
 
 ```bash
 piclas-db literature template bird-1994 tablea2-vhs --species-parameters dref --constant Tref=273 --page "430 (409)" --table A2 -o bird-1994

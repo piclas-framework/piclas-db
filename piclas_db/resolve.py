@@ -164,7 +164,49 @@ def download_nist(store: Store, requirement: Requirement) -> Optional[StoreEntry
         return None
 
 
-AUTOMATIC = {'atct': download_atct, 'nist-asd': download_nist}  # providers whose originals piclas-db downloads itself
+def download_cccbdb(store: Store, requirement: Requirement) -> Optional[StoreEntry]:
+    """NIST CCCBDB page of experimental data of a species (cccbdb/ch4: exp2x.asp?casno=74828&charge=0), stored unchanged"""
+    import tempfile  # noqa: PLC0415
+
+    from piclas_db import config  # noqa: PLC0415
+    from piclas_db.sources import cccbdb  # noqa: PLC0415
+    from piclas_db.sources.identify import IdentifyError, identify  # noqa: PLC0415
+
+    try:
+        by = config.require_identity()
+        with progress(f'downloading {requirement} from NIST CCCBDB'):
+            name, text = cccbdb.download(requirement.dataset)
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / name
+            path.write_text(text, encoding='utf-8')
+            return store.add(path, identify(path), retrieved=datetime.date.today(), by=by)
+    except (cccbdb.CCCBDBError, IdentifyError, config.ConfigError) as e:
+        print(f'  automatic download of {requirement} failed: {str(e).splitlines()[0]}')
+        return None
+
+
+def download_janaf(store: Store, requirement: Requirement) -> Optional[StoreEntry]:
+    """NIST-JANAF table as tab-delimited text (nist-janaf/fe-008: tables/Fe-008.txt), stored unchanged"""
+    import tempfile  # noqa: PLC0415
+
+    from piclas_db import config  # noqa: PLC0415
+    from piclas_db.sources import janaf  # noqa: PLC0415
+    from piclas_db.sources.identify import IdentifyError, identify  # noqa: PLC0415
+
+    try:
+        by = config.require_identity()
+        with progress(f'downloading {requirement} from NIST-JANAF'):
+            name, text = janaf.download(requirement.dataset)
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / name
+            path.write_text(text, encoding='utf-8')
+            return store.add(path, identify(path), retrieved=datetime.date.today(), by=by)
+    except (janaf.JANAFError, IdentifyError, config.ConfigError) as e:
+        print(f'  automatic download of {requirement} failed: {str(e).splitlines()[0]}')
+        return None
+
+
+AUTOMATIC = {'atct': download_atct, 'nist-asd': download_nist, 'cccbdb': download_cccbdb, 'nist-janaf': download_janaf}  # providers whose originals piclas-db downloads itself
 
 
 def synchronize(store: Store, url: Optional[str]) -> str:
