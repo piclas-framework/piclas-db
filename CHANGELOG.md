@@ -3,6 +3,37 @@
 piclas-db starts with version 0.1.0. The minor version (0.x.0) is incremented with each development step until the tool is
 feature complete, which will be released as version 1.0.0. The version is defined in `pyproject.toml` only.
 
+## 0.77.3
+
+* LXCat picture, single pages: the color, symbol, line style and legend entry of the process on the overview page ("7 electronic
+  8.9"), the database's dataset wide and pale in the same color
+* `import -n`: progress bar while the pictures are drawn (pages done, elapsed time, time left); the `--compare` database is read once
+  per run, not once per download
+
+## 0.77.2
+
+* LXCat picture, overview page: drawn as LXCat does, every process numbered with its own symbol and line style, and the colors
+  of 0.77.1 by kind; the database's dataset wide and pale underneath in the same color; legend beside the plot, the counts per
+  kind in the title. Overview and pages ordered by kind (elastic, rotation, vibration, electronic, ionization) and threshold;
+  each page titled with its number ("7 of 19") as in the legend
+
+## 0.77.1
+
+* `import -n`, LXCat picture: first an overview page per collision pair with all cross-sections, as LXCat draws them (one color
+  per kind, excitations thin, the database's datasets thin and dashed in the same color, legend with kinds and counts), then each
+  cross-section on its own page as before
+
+## 0.77.0
+
+* `import -n`: every LXCat download is also drawn, `<file>.check.pdf` in the current directory (not in the download folder), one
+  page per cross-section as converted for PICLas, first/maximum/last point labelled; `--compare DATABASE` draws the dataset of the
+  same pair, kind and key beside it and names the cross-sections the database does not have
+* `import`: a file without a retrieval date in its content takes it from a `YYYY-MM-DD` in its name (printed as "from the file
+  name"); the hint for a missing date proposes such a name
+* `guide` (LXCat): download into an empty folder (~/Downloads/lxcat); if the zip download fails, copy the data from the browser
+  into a file with the proposed name `lxcat-<databases>-e-<target>-<today>.txt` (`.xml` for XML); the import hint names that
+  folder and the dry run first
+
 ## 0.76.3
 
 * `guide`: the LXCat species step names the projectile first (e, then the target; LXCat lists ion data such as Ar+, He+, Xe+ beside

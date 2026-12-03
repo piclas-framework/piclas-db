@@ -36,7 +36,17 @@ piclas-db import --source-dir ~/Downloads                  # all recognized file
 piclas-db import Ar_II_levels.csv --species ArIon1         # NIST levels without the spectrum in file name or content
 piclas-db import own-data.csv --custom my-measurement --retrieved 2026-11-01   # anything else, under custom/
 piclas-db import --source-dir ~/Downloads --dry-run        # only show what would happen
+piclas-db import --source-dir ~/Downloads/lxcat -n --compare SpeciesDatabase.h5   # and draw the LXCat cross-sections
 ```
+
+With `--dry-run`, every LXCat download is also drawn: `<file>.check.pdf` in the current directory, first an overview page per
+collision pair with all cross-sections (numbered, a symbol per process and a color per kind, the database's datasets wide and
+pale underneath), then one page per cross-section (titled with its number) as
+PICLas would store it (pair / kind / key), first, maximum and last point labelled; with `--compare` the dataset of the same pair,
+kind and key in that database wide and pale underneath, and pages without one titled "(not in the database)".
+
+A file without a retrieval date in its content (text copied from the browser when LXCat's zip download fails) takes the date from
+its name, e.g. `lxcat-phelps-e-co2-2026-12-02.txt` (the name `piclas-db guide` proposes); otherwise give `--retrieved`.
 
 | File | Recognized by | Stored as |
 |---|---|---|

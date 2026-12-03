@@ -49,5 +49,5 @@ def run(args: argparse.Namespace) -> int:
     for requirement in requirements:
         print('\n'.join(guide(requirement)))
         print()
-    print('Then import the downloads: piclas-db import --source-dir ~/Downloads')
+    print('Then check and import the downloads: piclas-db import --source-dir ~/Downloads/lxcat -n, then without -n')
     return 0

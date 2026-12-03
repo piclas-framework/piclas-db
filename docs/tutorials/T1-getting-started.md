@@ -78,16 +78,19 @@ lxcat/biagi-v7.1+phelps/ar (LXCat (www.lxcat.net))
   3. Deselect all databases (minus button), then select: Biagi-v7.1, Phelps. Press "Next".
   4. Select the species. They are grouped by projectile: first e (electron scattering; ions such as Ar+, He+, Xe+ are the ion data of a database), then the target Ar. Press "Next".
   5. Keep all processes selected (or select the ones you need) and press "Next".
-  6. Download the data in text format ("Download data"), save the file e.g. in ~/Downloads.
+  6. Download the data in text format ("Download data") into an empty folder, e.g. ~/Downloads/lxcat. If the zip download
+     fails: open the data in the browser, select all (Ctrl+A), copy, and save it in that folder as
+     lxcat-biagi-v7.1-phelps-e-ar-2026-06-01.txt (XML: the same name with .xml). ...
   ...
 ```
 
-Follow the steps and save the text file in `~/Downloads`.
+Follow the steps and save the text file in `~/Downloads/lxcat`. Check it first: `piclas-db import --source-dir ~/Downloads/lxcat -n
+--compare SpeciesDatabase.h5` lists what would be stored and draws every cross-section beside the database's (`.check.pdf`).
 
 ## 5. Import the download into the store
 
 ```bash
-piclas-db import --source-dir ~/Downloads
+piclas-db import --source-dir ~/Downloads/lxcat
 ```
 
 ```

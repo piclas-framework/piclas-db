@@ -1,6 +1,6 @@
 # Step-by-step download instructions per provider, shown by 'piclas-db guide'.
 # Websites change: the steps describe the current navigation, the downloaded file is always checked by 'piclas-db import'.
-# Placeholders: {databases}, {projectile}, {species}, {spectrum}, {permlinks} (highlighted in the output: they differ per dataset)
+# Placeholders: {databases}, {projectile}, {species}, {file}, {spectrum}, {permlinks} (highlighted in the output: they differ per dataset)
 lxcat:
   name: LXCat (www.lxcat.net)
   terms: >
@@ -13,7 +13,9 @@ lxcat:
     - "Select the species. They are grouped by projectile: first {projectile} (electron scattering; ions such as Ar+, He+, Xe+ are
       the ion data of a database), then the target {species}. Press \"Next\"."
     - Keep all processes selected (or select the ones you need) and press "Next".
-    - Download the data in text format ("Download data"), save the file e.g. in ~/Downloads.
+    - "Download the data in text format (\"Download data\") into an empty folder, e.g. ~/Downloads/lxcat. If the zip download
+      fails: open the data in the browser, select all (Ctrl+A), copy, and save it in that folder as {file} (XML: the same name
+      with .xml). Database, projectile, target and the date of the download: import takes the retrieval date from the name."
     - "Database pages: {permlinks}"
 nist-asd:
   name: NIST Atomic Spectra Database, energy levels (https://physics.nist.gov/asd)

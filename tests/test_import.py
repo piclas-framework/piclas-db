@@ -161,7 +161,8 @@ def test_identify(downloads: pathlib.Path) -> None:
     assert database_slug('Phelps database') == 'phelps'
 
 
-def test_import_and_store(downloads: pathlib.Path, tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_import_and_store(downloads: pathlib.Path, tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)  # import -n draws the LXCat picture into the current directory
     store = tmp_path / 'store'
     assert main(['import', '--source-dir', str(downloads), '--store', str(store), '--dry-run']) == 0
     assert not store.exists()
@@ -284,3 +285,20 @@ def test_nist_automatic_download(tmp_path: pathlib.Path, monkeypatch: pytest.Mon
     recipe.write_text('levels:\n  - source: nist-asd/levels/qq\n    species: Qq\n')
     assert main(['build', str(recipe), '-o', str(tmp_path / 'db2.h5'), '--store', str(store)]) != 0
     assert 'NIST ASD has no levels for Qq I: Unrecognized spectrum Qq I' in capsys.readouterr().out
+
+
+def test_import_picture_and_date_from_name(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    """A copy saved from the browser: no generation date in the text, the date from the file name; import -n draws the picture"""
+    monkeypatch.chdir(tmp_path)
+    directory = tmp_path / 'lxcat'
+    directory.mkdir()
+    copied = '\n'.join(line for line in LXCAT.splitlines() if 'retrieved on' not in line and 'Generated on' not in line) + '\n'
+    (directory / 'lxcat-test-e-ar-2026-12-02.txt').write_text(copied)
+    store = tmp_path / 'store'
+    assert main(['import', '--source-dir', str(directory), '--store', str(store), '-n', '--color', 'never']) == 0
+    output = capsys.readouterr().out
+    assert 'retrieved 2026-12-02, from the file name' in output
+    assert 'picture:' in output and (tmp_path / 'lxcat-test-e-ar-2026-12-02.check.pdf').stat().st_size > 1000
+    assert main(['import', '--source-dir', str(directory), '--store', str(store)]) == 0
+    entry = next(entry for entry in Store(store).entries() if entry.meta['provider'] == 'lxcat')
+    assert entry.meta['retrieved'] == '2026-12-02'

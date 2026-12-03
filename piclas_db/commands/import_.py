@@ -16,6 +16,7 @@
 import argparse
 import datetime
 import pathlib
+import re
 import sys
 from collections.abc import Callable
 from typing import Optional
@@ -36,6 +37,7 @@ from piclas_db.resolve import store_status
 from piclas_db.build import lxcat_index
 from piclas_db.sources.lxcat import fingerprint, load_lxcat
 from piclas_db.store import Store, StoreEntry, sha256
+from piclas_db.model import Database
 # ==================================================================================================================================
 
 
@@ -71,6 +73,34 @@ def lxcat_news(store: Store, entry: StoreEntry) -> str:
         else:
             present += 1
     return f'{new} new process(es), {updated_count} with a newer or other update time, {present} already in the store'
+
+
+DATABASES: dict[str, Database] = {}  # --compare database, read once per run
+
+
+def lxcat_picture(path: pathlib.Path, compare: Optional[str]) -> str:
+    """import -n: the cross-sections of an LXCat download as a picture in the current directory (not in the download folder, which
+    is imported), with the datasets of a database beside them; a progress bar on the terminal while the pages are drawn"""
+    from piclas_db.build import lxcat_database  # noqa: PLC0415
+    from piclas_db.check_plot import lxcat_pdf  # noqa: PLC0415
+    from piclas_db.common.style import styled  # noqa: PLC0415
+    from piclas_db.readers import read_database  # noqa: PLC0415
+
+    progress = Progress(1)
+    with progress.step(0, f'{path.name}: reading'):
+        download = lxcat_database(load_lxcat(path), str(path))
+        if compare and compare not in DATABASES:
+            DATABASES[compare] = read_database(compare)
+    database = DATABASES.get(compare) if compare else None
+    picture, count, shown = lxcat_pdf(pathlib.Path(f'{path.stem}.check.pdf').resolve(), download, database, progress)
+    text = styled(f'      picture: {picture} ({count} cross-section(s): all of a collision pair together on one page, then each on its own', 'quiet')
+    if database is not None:
+        text += styled(f', {shown} with the dataset of {compare} beside it)', 'quiet')
+        if shown < count:
+            text += '\n' + styled(f'      {count - shown} not in {compare}: titled "(not in the database)"', 'check')
+    else:
+        text += styled(', add --compare SpeciesDatabase.h5 to draw its datasets beside them)', 'quiet')
+    return text
 
 
 def importer(store: Store, by: Optional[str], same_papers: Optional[SamePaper]) -> Callable[[pathlib.Path, Paper], str]:
@@ -207,16 +237,24 @@ def run(args: argparse.Namespace) -> int:
             existing += 1
             continue
         label = f'{identified.provider}' + (f' {identified.kind}' if identified.kind != identified.provider else '') + f': {identified.dataset}'
+        file_retrieved = retrieved
         if identified.retrieved is None and retrieved is None and identified.provider != 'literature':  # papers: date means little
-            label += ' (retrieval date unknown, use --retrieved YYYY-MM-DD)'
+            named = re.search(r'(\d{4}-\d{2}-\d{2})', path.name)  # a copy saved from the browser, named with its date (guide)
+            if named:
+                file_retrieved = parse_date(named.group(1))
+                label += f' (retrieved {named.group(1)}, from the file name)'
+            else:
+                label += ' (retrieval date unknown: name the file with its date, e.g. lxcat-phelps-e-co2-YYYY-MM-DD.txt, or use --retrieved YYYY-MM-DD)'
         if dry_run:
             if reporter and cited is not None:
                 reporter.add(classify(str(path), identified.dataset, cited, automatic_key=not args.literature), path)
             else:
                 print(f'  would import {path} ({label})')
+                if identified.provider == 'lxcat' and identified.kind == 'cross-sections':
+                    print(lxcat_picture(path, args.compare))
         else:
             try:
-                entry = store.add(path, identified, retrieved=retrieved, by=by)
+                entry = store.add(path, identified, retrieved=file_retrieved, by=by)
             except GitError as e:
                 print(f'  ERROR    {path}: copied into the store but not committed: {e}')
                 failed += 1

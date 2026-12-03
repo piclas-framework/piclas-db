@@ -15,6 +15,7 @@
 # ----------------------------------------------------------------------------------------------------------------------------------
 # Standard libraries
 # ----------------------------------------------------------------------------------------------------------------------------------
+import datetime
 import importlib.resources
 import re
 from collections.abc import Callable
@@ -65,6 +66,7 @@ def placeholders(requirement: Requirement) -> dict[str, str]:
         return {
             'databases': ', '.join(names),
             'projectile': 'e',
+            'file': f'lxcat-{databases.replace("+", "-")}-e-{species.replace("+", "-")}-{datetime.date.today().isoformat()}.txt',
             'species': ', '.join(formula(part) for part in species.split('+')),
             'permlinks': ', '.join(f'https://www.lxcat.net/{name}' for name in names),
         }

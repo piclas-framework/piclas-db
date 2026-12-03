@@ -20,7 +20,7 @@ k(T_x) per reaction (one page each), every third-body row a curve, the database'
 # Standard libraries
 # ----------------------------------------------------------------------------------------------------------------------------------
 import pathlib
-from typing import Optional
+from typing import Any, Optional
 
 # ----------------------------------------------------------------------------------------------------------------------------------
 # Third-party libraries
@@ -166,3 +166,168 @@ def rates_pdf(record_path: pathlib.Path, record: dict, rows: list, unit: str, da
             pdf.savefig(figure)
             plt.close(figure)
     return path
+
+
+KIND_COLORS = {'EFFECTIVE': 'black', 'ELASTIC': 'black', 'BACKSCATTER': 'tab:gray', 'ROTATION': 'tab:purple', 'VIBRATION': 'tab:green', 'ELECTRONIC': 'tab:blue', 'REACTION': 'tab:red'}
+THIN_KINDS = ('ROTATION', 'VIBRATION', 'ELECTRONIC')  # many curves each: thin lines
+
+
+MARKERS = ('o', 'x', '*', '+', 's', '^', 'v', 'D', 'P', '<', '>', 'h', '1', 'X', 'p', '2')  # within a kind, as LXCat draws them
+LINES = ('--', ':')
+
+
+KIND_ORDER = ('EFFECTIVE', 'ELASTIC', 'BACKSCATTER', 'ROTATION', 'VIBRATION', 'ELECTRONIC', 'REACTION')
+
+
+def drawing_order(xsec: Any) -> tuple[int, float, str]:
+    """Overview and pages: by kind (elastic first, ionization last), within a kind by threshold"""
+    kind = xsec.kind.name
+    try:
+        threshold = float(xsec.key)
+    except ValueError:
+        threshold = xsec.threshold if xsec.threshold is not None else float('inf')
+    return (KIND_ORDER.index(kind) if kind in KIND_ORDER else len(KIND_ORDER), threshold, xsec.key)
+
+
+def process_label(number: int, xsec: Any) -> str:
+    """Legend entry of a process in the overview: its number, kind and key (threshold or products)"""
+    kind = xsec.kind.name
+    key = '' if xsec.key in (kind, xsec.group) else f' {xsec.key}'
+    return f'{number} {kind.lower()}{key}'[:44]
+
+
+def process_style(kind: str, index: int, points: int) -> dict[str, Any]:
+    """Line, symbol and color of the index-th process of a kind, the same on the overview and on the process's own page"""
+    return {
+        'linestyle': LINES[index % 2],
+        'marker': MARKERS[index % len(MARKERS)],
+        'markevery': max(1, points // 25),  # long tables: about 25 symbols per curve
+        'markersize': 4 if kind in THIN_KINDS else 5,
+        'color': KIND_COLORS.get(kind, 'tab:orange'),
+        'linewidth': 0.9,
+    }
+
+
+def styles(cross_sections: list) -> list[dict[str, Any]]:
+    """process_style of every cross-section (in drawing order)"""
+    seen: dict[str, int] = {}
+    result = []
+    for xsec in cross_sections:
+        kind = xsec.kind.name
+        result.append(process_style(kind, seen.get(kind, 0), len(xsec.data)))
+        seen[kind] = seen.get(kind, 0) + 1
+    return result
+
+
+def overview(pdf: Any, pair_name: str, cross_sections: list, others: dict, database: Optional[Database]) -> None:
+    """All cross-sections of a pair on one page, as LXCat draws them: numbered, each with its own symbol and line style; one color
+    per kind; the database's dataset of the same key wide and pale underneath in the same color"""
+    from piclas_db.compare import matching_key  # noqa: PLC0415
+    from piclas_db.plot import plt  # noqa: PLC0415
+
+    figure, axis = plt.subplots(figsize=(11, 6))
+    counts: dict[str, list[int]] = {}  # kind -> [in the download, with a database dataset]
+    values: list[float] = []
+    for number, (xsec, style) in enumerate(zip(cross_sections, styles(cross_sections), strict=True), start=1):
+        kind = xsec.kind.name
+        count = counts.setdefault(kind, [0, 0])
+        count[0] += 1
+        data = xsec.data[xsec.data[:, 1] > 0] if len(xsec.data) else xsec.data
+        other = others.get(matching_key(xsec))
+        if other is not None and len(other.data):
+            count[1] += 1
+            positive = other.data[other.data[:, 1] > 0]
+            axis.loglog(positive[:, 0], positive[:, 1], '-', color=style['color'], linewidth=4, alpha=0.25, zorder=1)
+        if len(data):
+            axis.loglog(data[:, 0], data[:, 1], zorder=2, label=process_label(number, xsec), **style)
+            values += [float(np.min(data[:, 1])), float(np.max(data[:, 1]))]
+    if database is not None:
+        axis.plot([], [], '-', color='0.6', linewidth=4, alpha=0.4, label=f'{pathlib.Path(str(database.path)).name} (wide, pale)')
+    if values:
+        high = max(values)
+        axis.set_ylim(bottom=max(min(values), high * 1e-6) / 2, top=high * 3)
+    axis.set_xlabel('energy (eV)')
+    axis.set_ylabel('cross section (m$^2$)')
+    kinds = ', '.join(f'{kind.lower()} {number}' + (f' ({matched} in the database)' if database is not None else '') for kind, (number, matched) in counts.items())
+    axis.set_title(f'{pair_name}: all {len(cross_sections)} cross-section(s) of the download, each on its own on the next pages\n{kinds}', fontsize=9)
+    axis.grid(True, which='both', alpha=0.3)
+    entries = len(cross_sections) + (database is not None)
+    axis.legend(fontsize=7 if entries <= 30 else 5.5, ncol=1 + entries // 26, loc='upper left', bbox_to_anchor=(1.01, 1.0), borderaxespad=0)
+    figure.tight_layout()
+    pdf.savefig(figure)
+    plt.close(figure)
+
+
+def lxcat_pdf(path: pathlib.Path, download: Database, database: Optional[Database] = None, progress: Optional[Any] = None) -> tuple[pathlib.Path, int, int]:
+    """First, per collision pair, all cross-sections on one page (overview); then every cross-section of an LXCat download (as converted for PICLas: pair, kind, key) on its own page, with first, maximum and
+    last point labelled; with a database its dataset of the same pair, kind and key underneath. Returns the file, the number of
+    cross-sections and how many of them show a database dataset"""
+    from matplotlib.backends.backend_pdf import PdfPages  # noqa: PLC0415
+
+    from piclas_db.compare import matching_key  # noqa: PLC0415
+    from piclas_db.plot import plt  # noqa: PLC0415  (Agg backend: files only)
+
+    import time  # noqa: PLC0415
+
+    pages = shown = 0
+    started = time.monotonic()
+    total = sum(len(pair.cross_sections) + 1 for pair in download.collision_pairs.values())  # pages: overview + one per process
+    if progress is not None:
+        progress.total = total
+    with PdfPages(path) as pdf:
+        for pair_name, pair in download.collision_pairs.items():
+            others = {matching_key(xsec): xsec for xsec in database.collision_pairs[pair_name].cross_sections} if database is not None and pair_name in database.collision_pairs else {}
+            ordered = sorted(pair.cross_sections, key=drawing_order)
+            if progress is not None:
+                progress.show(pages, f'{pair_name}: overview', started)
+            overview(pdf, pair_name, ordered, others, database)
+            pages += 1
+            for number, (xsec, style) in enumerate(zip(ordered, styles(ordered), strict=True), start=1):
+                if progress is not None:
+                    progress.show(pages, f'{pair_name}: {number} of {len(ordered)}', started)
+                data = xsec.data[xsec.data[:, 1] > 0] if len(xsec.data) else xsec.data
+                figure, axis = plt.subplots(figsize=(7, 4.5))
+                if len(data):
+                    axis.loglog(data[:, 0], data[:, 1], zorder=2, label=f'{process_label(number, xsec)} ({len(xsec.data)} points)', **{**style, 'markevery': 1})
+                other = others.get(matching_key(xsec))
+                if other is not None and len(other.data):
+                    shown += 1
+                    positive = other.data[other.data[:, 1] > 0]
+                    axis.loglog(
+                        positive[:, 0],
+                        positive[:, 1],
+                        '-',
+                        color=style['color'],
+                        linewidth=4,
+                        alpha=0.3,
+                        zorder=1,
+                        label=f'{pathlib.Path(str(database.path)).name}: {pair_name}/{other.group or other.kind.name}/{other.key}' if database else '',
+                    )
+                for index in labelled(data[:, 1], extra=1) if len(data) else []:
+                    right = index > len(data) / 2
+                    axis.annotate(
+                        f'{short(data[index, 0])} eV\n{short(data[index, 1])} m²',
+                        (data[index, 0], data[index, 1]),
+                        xytext=(-10 if right else 10, 14),
+                        textcoords='offset points',
+                        ha='right' if right else 'left',
+                        fontsize=7,
+                        arrowprops={'arrowstyle': '-', 'color': '0.5', 'linewidth': 0.6},
+                        bbox={'boxstyle': 'round,pad=0.2', 'facecolor': 'white', 'edgecolor': '0.7', 'alpha': 0.85},
+                    )
+                if len(data):
+                    values = np.concatenate([data[:, 1], other.data[other.data[:, 1] > 0, 1]]) if other is not None else data[:, 1]  # both curves in view
+                    low, high = float(np.min(values)), float(np.max(values))
+                    axis.set_ylim(bottom=max(low, high * 1e-6) / 2, top=high * 3)
+                axis.set_xlabel('energy (eV)')
+                axis.set_ylabel('cross section (m$^2$)')
+                axis.set_title(f'{number} of {len(ordered)}: {pair_name} / {xsec.group or xsec.kind.name} / {xsec.key}' + ('' if other is not None or database is None else '  (not in the database)'), fontsize=9)
+                axis.grid(True, which='both', alpha=0.3)
+                axis.legend(fontsize=8, loc='best')  # two entries: inside, the plot keeps its width
+                figure.tight_layout()
+                pdf.savefig(figure)
+                plt.close(figure)
+                pages += 1
+    if progress is not None:
+        progress.clear()
+    return path, pages - len(download.collision_pairs), shown
