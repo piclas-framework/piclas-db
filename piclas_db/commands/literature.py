@@ -403,6 +403,91 @@ def checklist(store: Store, args: argparse.Namespace) -> int:
     return 0
 
 
+def check_species_table(record: dict, data_path: pathlib.Path, database: Optional[str], record_path: pathlib.Path) -> int:
+    """literature add -n of a species parameter table: every row as understood (SI values), with a database each value compared"""
+    from piclas_db.common.style import command_line, marked, styled  # noqa: PLC0415
+    from piclas_db.readers import read_database  # noqa: PLC0415
+    from piclas_db.species_tables import RELATIVE_TOLERANCE, read_species_table, si_values  # noqa: PLC0415
+
+    from piclas_db.common.table import Row, render, use_color  # noqa: PLC0415
+
+    species = read_database(database).species if database else {}
+    rows = read_species_table(data_path.read_text(encoding='utf-8'))
+    print(styled(f'{data_path.name}: {len(rows)} species, as piclas-db understands them (SI units)' + (f', compared with {pathlib.Path(database).name}' if database else ''), 'heading'))
+    attributes = list(dict.fromkeys(name for row in rows for name in si_values(record, row)))  # Tref, omega, dref, alpha in table order
+    header = ['Row', 'Species']
+    for name in attributes:
+        header += [f'{name} table', 'h5'] if database else [name]
+    table_rows = []
+    counts = {'match': 0, 'differ': 0, 'missing': 0}
+    for row in rows:
+        values = si_values(record, row)
+        entry = species.get(row.species)
+        cells, colors = [row.row, row.species], [None, 'bold']
+        for name in attributes:
+            value = values.get(name)
+            stored_value = entry.attributes.get(name) if entry is not None else None
+            try:
+                stored = float(stored_value) if stored_value is not None else None  # ty: ignore[invalid-argument-type]  (numbers or 1-element arrays of an h5)
+            except (TypeError, ValueError):
+                stored = None
+            if value is None:
+                cells += ['', ''] if database else ['']
+                colors += [None, None] if database else [None]
+                continue
+            if not database:
+                cells.append(f'{value:.4g}')
+                colors.append(None)
+            elif stored is None:
+                cells += [f'{value:.4g}', '–']
+                colors += [None, 'dim']
+                counts['missing'] += 1
+            elif abs(stored - value) <= RELATIVE_TOLERANCE * abs(value):
+                cells += [f'✓ {value:.4g}', f'{stored:.4g}']
+                colors += ['green', 'dim']
+                counts['match'] += 1
+            else:
+                cells += [f'✗ {value:.4g}', f'{stored:.4g}']
+                colors += ['red', 'red']
+                counts['differ'] += 1
+        table_rows.append(Row(cells, colors=colors))
+    pairs = tuple(range(2, len(header), 2)) if database else ()  # no line between the table's and the file's value of an attribute
+    print('\n'.join(render(header, table_rows, align_right=tuple(range(2, len(header))), color=use_color(), joined=pairs)))
+    if database:
+        print(styled(f'{counts["match"]} value(s) match, {counts["differ"]} differ, {counts["missing"]} not in the file (– : the file has no such species or attribute)', 'quiet'))
+    print(marked('readable; store it with:', 'ok'))
+    print(command_line(f'piclas-db literature add {record_path}', 'stores the table (review pending)'))
+    return 0
+
+
+def compare_species_tables(first: pathlib.Path, second: pathlib.Path) -> int:
+    """Two readings of one species parameter table (double entry): every species and value of the first against the second"""
+    from piclas_db.common.style import command_line, marked, styled  # noqa: PLC0415
+    from piclas_db.species_tables import read_species_table  # noqa: PLC0415
+
+    tables = []
+    for path in (first, second):
+        record = load_record(path)
+        tables.append({row.species: row for row in read_species_table((path.parent / str(record.get('data'))).read_text(encoding='utf-8'))})
+    differences = []
+    for name in sorted(set(tables[0]) | set(tables[1])):
+        a, b = tables[0].get(name), tables[1].get(name)
+        if a is None or b is None:
+            differences.append(f'{name}: only in the {"second" if a is None else "first"} reading')
+            continue
+        differences.extend(
+            f'{name} {attribute}: {a.values.get(attribute, "–")} vs. {b.values.get(attribute, "–")}' for attribute in sorted(set(a.values) | set(b.values)) if a.values.get(attribute) != b.values.get(attribute)
+        )
+    if not differences:
+        print(marked(f'the two readings agree ({len(tables[0])} species)', 'ok'))
+        return 0
+    print(marked(f'{len(differences)} difference(s): look each one up on the page and correct the reading that is wrong (its CSV)', 'error'))
+    for line in differences:
+        print(styled(f'    ✗ {line}', 'error'))
+    print(command_line(f'piclas-db literature compare {first} {second}', 'compare again after the correction'))
+    return 1
+
+
 def check_only(store: Store, record_path: pathlib.Path, compare: Optional[str]) -> int:
     """literature add -n: validate the record, show what would be stored; rate tables row by row, optionally compared with a database"""
     from piclas_db import rates  # noqa: PLC0415
@@ -410,6 +495,8 @@ def check_only(store: Store, record_path: pathlib.Path, compare: Optional[str]) 
 
     record, data_path, table = check_extraction(store, record_path)
     paper, name = record['source']['paper'], record['name']
+    if record.get('species_table'):
+        return check_species_table(record, data_path, compare, record_path)
     if not record.get('rate_table'):
         rows = len(table.energy) if not (record.get('parameter_table') or record.get('raw_table')) else record.get('result', {}).get('rows')  # tables: counted by the check
         print(f'valid: literature/{paper}/{name} ({rows} rows) would be stored (dry run, nothing stored)')
@@ -511,6 +598,23 @@ def run(args: argparse.Namespace) -> int:
                 data_file.write_text(text)
             elif args.rates:
                 data_file.write_text(RATES_TEMPLATE)
+            elif args.species_parameters:
+                from piclas_db.species_tables import ATTRIBUTES, species_record  # noqa: PLC0415
+
+                attributes = [name.strip() for name in args.species_parameters.split(',') if name.strip()]
+                unknown = [name for name in attributes if name not in ATTRIBUTES]
+                if unknown or not attributes:
+                    raise LiteratureError(f'--species-parameters: PICLas attributes ({", ".join(ATTRIBUTES)}), got {", ".join(unknown) or "none"}')
+                constants = {}
+                for item in args.constant:
+                    key, _, value = item.partition('=')
+                    if key not in ATTRIBUTES or not value:
+                        raise LiteratureError(f'--constant {item!r}: ATTRIBUTE=VALUE with an attribute of {", ".join(ATTRIBUTES)}')
+                    constants[key] = float(value)
+                for key in ('columns', 'quantity'):
+                    record.pop(key, None)
+                record.update(species_record(attributes, constants))
+                data_file.write_text(f'# one row per species of the table, PICLas names (N2, O2, Ar, CO2); empty cell: not given\nrow,species,{",".join(attributes)}\n')
             else:
                 data_file.write_text(CSV_TEMPLATE)
             record_file.write_text(yaml.safe_dump(record, sort_keys=False, allow_unicode=True, width=1000))
@@ -539,7 +643,10 @@ def run(args: argparse.Namespace) -> int:
         elif args.action == 'compare':
             if len(args.arguments) != 2:
                 raise LiteratureError('usage: piclas-db literature compare FIRST SECOND (two readings of one table: rate tables or their records)')
-            return compare_tables(pathlib.Path(args.arguments[0]), pathlib.Path(args.arguments[1]))
+            first, second = pathlib.Path(args.arguments[0]), pathlib.Path(args.arguments[1])
+            if first.name.endswith('.extraction.yaml') and load_record(first).get('species_table'):
+                return compare_species_tables(first, second)
+            return compare_tables(first, second)
         elif args.action == 'add' and args.dry_run:
             if len(args.arguments) != 1:
                 raise LiteratureError('usage: piclas-db literature add -n RECORD.yaml [--compare DATABASE.h5]')

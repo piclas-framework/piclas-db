@@ -3,6 +3,51 @@
 piclas-db starts with version 0.1.0. The minor version (0.x.0) is incremented with each development step until the tool is
 feature complete, which will be released as version 1.0.0. The version is defined in `pyproject.toml` only.
 
+## 0.88.6
+
+* `rebuild --explain`, `/Species`: the legend shows each colour of the table with an example (species cyan, h5 value yellow,
+  ✓ green, ✗ red, ~ grey) and names the tables on its own line
+
+## 0.88.5
+
+* `rebuild --explain`, `/Species`: a diameter compared with a table at another Tref than the file's is shown dim as `~ value`
+  (not comparable) instead of a red `✗`; the summary counts these separately (`… differ, 3 at another Tref`)
+
+## 0.88.4
+
+* `rebuild --explain`, `/Species`: one row per species as a bordered table; per attribute the h5 value and one column per species
+  table (✓ or ✗ with the value of the table), short table labels (A2, 1987 1) with a legend, dref in 10⁻¹⁰ m; attributes that do
+  not fit the terminal width beside each other go into a second table below
+* `rebuild --explain --section cross-sections|species|reactions`: only these sections (a `sed` on `/Species` also matched a file
+  name such as `SpeciesDatabase.h5`)
+
+## 0.88.3
+
+* tables (`common/table.py: render(joined=...)`): columns that belong together without a vertical line between them; the species
+  table dry run shows each attribute as one block `omega table  h5`
+
+## 0.88.2
+
+* `literature add -n` of a species table: one bordered table, a column pair per attribute (table value with ✓/✗, file value),
+  numbers right-aligned, a count of matches, differences and values the file does not have
+
+## 0.88.1
+
+* species tables: a constant may be Bird's `viscosity_index` too (Bird 1987: μ ∝ T^0.7 for every species, stated in the text),
+  converted to PICLas's omega like a column
+
+## 0.88.0
+
+* species parameter tables (`species_tables.py`): values per species for `dref`, `Tref`, `omega`, `alpha` and Bird's
+  `viscosity_index` (PICLas's omega = index − 0.5), e.g. Bird 1994, Tables A1–A3; `literature template --species-parameters
+  ATTRIBUTES --constant Tref=273`, checked and stored with `literature add`
+* `rebuild --explain`: a section `/Species`: every species attribute with a value in a stored table, ✓ match or ✗ differs (h5 and
+  table value, table and row)
+* recipes: `species_parameters` (source, optional attributes and species); the build writes the values with the citation per
+  attribute into the species' reference; pending tables need `--allow-unreviewed`
+* `literature add -n` of a species table: every row in SI units, with `--compare` each value against the database; `literature
+  compare` of two readings of a species table (double entry of scanned tables such as Bird 1994)
+
 ## 0.87.1
 
 * `atct map --species`: `all` for every species but the electron; a list in one argument (zsh passes an unquoted `$species` as one

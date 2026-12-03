@@ -41,7 +41,7 @@ import numpy as np
 # Local imports
 # ----------------------------------------------------------------------------------------------------------------------------------
 from piclas_db.model import CollisionPair, CrossSection, Database, Provenance, Reaction, Species, XSecKind
-from piclas_db.recipe import ALL_DOWNLOADS, CrossSectionSelection, LevelSelection, LiteratureSelection, Recipe
+from piclas_db.recipe import ALL_DOWNLOADS, CrossSectionSelection, LevelSelection, LiteratureSelection, Recipe, SpeciesParameterSelection
 from piclas_db.reference import CM_TO_K, EV_TO_K
 from piclas_db.resolve import Origin, Requirement, Resolution
 from piclas_db.schema import Schema
@@ -506,6 +506,8 @@ def build(recipe: Recipe, resolutions: list[Resolution], allow_unreviewed: bool 
         species.attributes.update(own)
         origin = ['own data'] * (stored is not None) + ['ATcT'] * bool((attributes or {}).get('atct')) + ['recipe'] * bool(own)
         report.added.append(f'/Species/{name} ({", ".join(origin) or "no values"})')
+    for parameter_selection in recipe.species_parameters:
+        add_species_parameters(database, parameter_selection, entries, report, allow_unreviewed)
     if recipe.masses == 'composition' or recipe.charges == 'name':
         from piclas_db.derive import derive_charges, derive_masses  # noqa: PLC0415
 
@@ -518,6 +520,36 @@ def build(recipe: Recipe, resolutions: list[Resolution], allow_unreviewed: bool 
         report.added.append(f'/Reactions/{name} (from the recipe)')
     add_reactions(database, recipe, entries, report, allow_unreviewed)
     return database, report
+
+
+def add_species_parameters(database: Database, selection: SpeciesParameterSelection, entries: dict[str, Optional[StoreEntry]], report: BuildReport, allow_unreviewed: bool) -> None:
+    """Species attributes from a species parameter table (Bird 1994, Table A2: dref and Tref); every value named in the species'
+    reference with table and row"""
+    from piclas_db.species_tables import ATTRIBUTES, read_species_table, si_values  # noqa: PLC0415
+
+    source = selection.source
+    entry = entries[str(source)]
+    assert entry is not None
+    record = entry.meta.get('extraction') or {}
+    status = str((record.get('review') or {}).get('status') or 'pending')
+    if status != 'approved' and not allow_unreviewed:
+        raise BuildError(f'{source}: review status {status} (approve it with piclas-db literature review, or build with --allow-unreviewed)')
+    wanted_species = selection.species
+    wanted_attributes = selection.attributes
+    citation = f'{record.get("source", {}).get("reference") or source}' + (f', Table {record["source"]["table"]}' if record.get('source', {}).get('table') else '')
+    for row in read_species_table(entry.path.read_text(encoding='utf-8')):
+        if wanted_species and row.species not in wanted_species:
+            continue
+        species = database.species.get(row.species)
+        if species is None:
+            if wanted_species:
+                report.notes.append(f'{source}: {row.species} is not a species of the database')
+            continue
+        values = {name: value for name, value in si_values(record, row).items() if not wanted_attributes or name in wanted_attributes}
+        species.attributes.update(values)
+        named = ', '.join(name for name in ATTRIBUTES if name in values)  # dref, Tref, omega, alpha (omega also from viscosity_index)
+        species.provenance.reference = '; '.join(filter(None, [species.provenance.reference, f'{named}: {citation}, row {row.row}']))
+        report.added.append(f'/Species/{row.species}: {named} ({source}{" (pending review)" if status != "approved" else ""})')
 
 
 def add_reactions(database: Database, recipe: Recipe, entries: dict[str, Optional[StoreEntry]], report: BuildReport, allow_unreviewed: bool) -> None:

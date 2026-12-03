@@ -503,6 +503,32 @@ yellow pending, red rejected). DOI and citation are separate columns; citations 
 
 `rebuild --explain` compares every Arrhenius reaction of a database with all rate tables in the store ([rebuild.md](rebuild.md)).
 
+## Species parameter tables
+
+Values per species for PICLas species attributes, e.g. the VHS and VSS parameters of Bird 1994 (Tables A1–A3): one row per species
+(PICLas names), one column per attribute. Columns: `dref` (unit in the record, e.g. `1e-10 m`), `Tref` (K), `omega` (PICLas's
+exponent), `viscosity_index` (Bird's ω of μ ∝ T^ω; PICLas's omega = index − 0.5, converted when used), `alpha` (VSS). A value that
+holds for every row (the reference temperature of the table) is a constant of the record.
+
+```bash
+piclas-db literature template bird-1994 tablea2-vhs --species-parameters dref --constant Tref=273 --page "430 (409)" --table A2 -o bird-1994
+# enter the rows: row,species,dref   e.g.  N2,N2,4.17
+piclas-db literature add -n bird-1994/tablea2-vhs.extraction.yaml
+piclas-db literature add bird-1994/tablea2-vhs.extraction.yaml
+```
+
+`rebuild --explain` compares every species attribute of a database with all species tables in the store (`/Species`: ✓ match within
+0.5 %, ✗ differs with both values, table and row). A recipe takes them with:
+
+```yaml
+species_parameters:
+  - source: literature/bird-1994/tablea2-vhs
+    attributes: [dref, Tref]      # optional: only these
+    species: [N2, O2, Ar]         # optional: only these rows
+```
+
+Later entries overwrite earlier ones; every value is named in the species' reference (`dref, Tref: <citation>, Table A2, row N2`).
+
 ## Use in recipes
 
 ```yaml

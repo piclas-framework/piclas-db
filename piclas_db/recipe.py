@@ -39,6 +39,9 @@ inline. Example:
         pair: H2-electron
         kind: REACTION
         key: H2Ion1-electron-electron
+    species_parameters:                      # species attributes from tables of papers (species parameter tables in the store)
+      - source: literature/bird-1994/tablea2-vhs
+        attributes: [dref, Tref]             # optional: only these columns; species: [N2, O2] optional: only these rows
     own_data: own/piclas-parameters          # PICLas parameters of the species (own-data file in the store)
     species:                                 # species of the database; values here only for tests (store them in own data)
       Ar: {MassIC: 6.63E-26, InteractionID: 1}
@@ -115,11 +118,21 @@ class LevelSelection:
 
 
 @dataclass
+class SpeciesParameterSelection:
+    """Species attributes from a species parameter table of a paper (species_tables.py)"""
+
+    source: Requirement  # literature/<paper>/<table>[@sha256]
+    attributes: list[str] = field(default_factory=list)  # empty: all columns and constants of the table
+    species: list[str] = field(default_factory=list)  # empty: every species of the database that is in the table
+
+
+@dataclass
 class Recipe:
     path: str
     cross_sections: list[CrossSectionSelection] = field(default_factory=list)
     levels: list[LevelSelection] = field(default_factory=list)
     literature: list[LiteratureSelection] = field(default_factory=list)
+    species_parameters: list[SpeciesParameterSelection] = field(default_factory=list)
     own_data: list[Requirement] = field(default_factory=list)  # own/<name>: PICLas parameters of species, from the store
     species: dict[str, dict[str, object]] = field(default_factory=dict)  # own data: species attributes
     reactions: dict[str, dict[str, object]] = field(default_factory=dict)  # own data: reaction attributes
@@ -132,7 +145,7 @@ class Recipe:
     def requirements(self) -> list[Requirement]:
         """Original files of the recipe ('source: lxcat' selections are found per process, not as one file)"""
         unique: dict[str, Requirement] = {}
-        for selection in [*self.cross_sections, *self.levels, *self.literature]:
+        for selection in [*self.cross_sections, *self.levels, *self.literature, *self.species_parameters]:
             if selection.source.dataset != ALL_DOWNLOADS:
                 unique.setdefault(str(selection.source), selection.source)
         for literature in self.literature:
@@ -174,7 +187,7 @@ def parse_recipe(text: str, path: str) -> Recipe:
         raise RecipeError(f'cannot read recipe {path}: {e}') from e
     if not isinstance(data, dict):
         raise RecipeError(f'{path}: a recipe is a mapping with cross_sections, levels, species and reactions')
-    unknown = set(data) - {'cross_sections', 'levels', 'literature', 'species', 'reactions', 'chemistry_models', 'own_data', 'masses', 'charges', 'description', 'notes'}
+    unknown = set(data) - {'cross_sections', 'levels', 'literature', 'species_parameters', 'species', 'reactions', 'chemistry_models', 'own_data', 'masses', 'charges', 'description', 'notes'}
     if unknown:
         raise RecipeError(f'{path}: unknown sections {", ".join(sorted(unknown))}')
 
@@ -247,6 +260,14 @@ def parse_recipe(text: str, path: str) -> Recipe:
         if selection.kind in ('ELECTRONIC', 'VIBRATION', 'ROTATION') and selection.threshold is None:
             raise RecipeError(f'{context}: "threshold" (eV) required for {selection.kind}')
         recipe.literature.append(selection)
+    for number, entry in enumerate(data.get('species_parameters') or [], start=1):
+        context = f'species_parameters #{number}'
+        if not isinstance(entry, dict):
+            raise RecipeError(f'{context}: "source: literature/<paper>/<table>" required')
+        selection = SpeciesParameterSelection(source=requirement(entry, context), attributes=[str(name) for name in entry.get('attributes') or []], species=[str(name) for name in entry.get('species') or []])
+        if selection.source.provider != 'literature':
+            raise RecipeError(f'{context}: source must be literature/<paper>/<table>')
+        recipe.species_parameters.append(selection)
     own = data.get('own_data') or []
     for number, source in enumerate([own] if isinstance(own, str) else own, start=1):
         try:

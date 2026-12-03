@@ -53,6 +53,7 @@ def build_parser() -> argparse.ArgumentParser:
             sub.add_argument('--recipe-out', help='file for the derived recipe (default: <output>.recipe.yaml; with --explain: no recipe unless given)')
             sub.add_argument('--explain', action='store_true', help='compare every cross-section with everything in the store and report where it comes from')
             sub.add_argument('--report', help='with --explain: Markdown report file')
+            sub.add_argument('--section', nargs='+', choices=['cross-sections', 'species', 'reactions'], help='with --explain: only these sections (default: all)')
             sub.add_argument('--color', choices=['auto', 'always', 'never'], default=None, help='colors: auto (on a terminal, default), always (also into a pipe, e.g. less -R), never')
             sub.add_argument('--levels-from-nist', action='store_true', help='also the levels of species that are no atoms or atomic ions from NIST ASD (atoms and atomic ions always are)')
             sub.add_argument('--derive', action='store_true', help='derive the recipe from the provenance even if the file contains its recipe')
@@ -115,6 +116,12 @@ def build_parser() -> argparse.ArgumentParser:
             sub.add_argument('--equation', help='template: equation number of a fit formula, e.g. 209')
             sub.add_argument('--formula', action='store_true', help='template: a fit formula instead of a table (writes <name>.formula.yaml)')
             sub.add_argument('--rates', action='store_true', help='template: a reaction rate table (Arrhenius parameters per reaction and third body)')
+            sub.add_argument(
+                '--species-parameters',
+                metavar='ATTRIBUTES',
+                help='template: a table of species parameters, one row per species, with these PICLas attributes as columns (e.g. dref or omega,alpha; dref, Tref, omega, alpha)',
+            )
+            sub.add_argument('--constant', action='append', default=[], metavar='ATTRIBUTE=VALUE', help='template --species-parameters: a value for every row, e.g. Tref=273 (the reference temperature of the table)')
             sub.add_argument('--parameters-from', metavar='PAPER/TABLE', help='template --formula: parameters from a stored parameter table')
             sub.add_argument('--column', help='template --formula: column of the parameter table (header text or number, 1 = first value column)')
             sub.add_argument('--method', default='manual', help='template: manual, text, ocr, vector or raster (default manual)')

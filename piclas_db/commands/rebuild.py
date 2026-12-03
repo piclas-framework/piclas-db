@@ -77,6 +77,21 @@ def copy_not_rebuilt(old: Database, new: Database) -> list[str]:
     return copied
 
 
+def explain_species(database: Database, store: Store) -> None:
+    """Species attributes compared with the species parameter tables in the store (Bird 1994: dref, Tref, omega, alpha)"""
+    from piclas_db import species_tables  # noqa: PLC0415
+
+    tables = species_tables.stored_species_tables(store)
+    if not database.species or not tables:
+        return
+    checks = species_tables.explain_species(database.species, tables)
+    print(rule('/Species', min(shutil.get_terminal_size((200, 24)).columns, 200), heavy=True))
+    print(styled(f'{len(database.species)} species compared with {len(tables)} species table(s) (h5 = {pathlib.Path(str(database.path)).name})', 'heading'))
+    print('\n'.join(species_tables.terminal(checks, sorted(database.species), tables, min(shutil.get_terminal_size((200, 24)).columns, 200))))
+    print(styled(species_tables.summary(checks, sorted(database.species)), 'heading'))
+    print()
+
+
 def explain_reactions(database: Database, store: Store) -> list:
     """Reactions compared with the rate tables in the store (printed; empty without reactions or tables)"""
     tables = rates.stored_tables(store)
@@ -102,14 +117,20 @@ def explain(args: argparse.Namespace) -> int:
     except DatabaseReadError as e:
         print(f'ERROR: {e}')
         return 1
-    pool = explaining.candidates(store)
-    print(styled(f'{args.source}: {sum(len(p.cross_sections) for p in old.collision_pairs.values())} cross-sections compared with {len(pool)} candidates in {store.root}', 'heading'))
-    results = explaining.explain_database(old, pool)
-    print('\n'.join(explaining.terminal(results)))
-    print()
-    print(styled(explaining.summary(results), 'heading'))
-    print()
-    reactions = explain_reactions(old, store)
+    sections = set(getattr(args, 'section', None) or ['cross-sections', 'species', 'reactions'])
+    results: list = []
+    if 'cross-sections' in sections or args.report or args.recipe_out:
+        pool = explaining.candidates(store)
+        results = explaining.explain_database(old, pool)
+    if 'cross-sections' in sections:
+        print(styled(f'{args.source}: {sum(len(p.cross_sections) for p in old.collision_pairs.values())} cross-sections compared with {len(pool)} candidates in {store.root}', 'heading'))
+        print('\n'.join(explaining.terminal(results)))
+        print()
+        print(styled(explaining.summary(results), 'heading'))
+        print()
+    if 'species' in sections:
+        explain_species(old, store)
+    reactions = explain_reactions(old, store) if 'reactions' in sections else []
     if args.report:
         text = explaining.report(args.source, results)
         if reactions:
@@ -126,6 +147,9 @@ def run(args: argparse.Namespace) -> int:
     """Rebuild an existing database from the original files and compare the result with the original"""
     if args.explain:
         return explain(args)
+    if getattr(args, 'section', None):
+        print('ERROR: --section only with --explain')
+        return 1
     if not args.output:
         print('ERROR: give the rebuilt file with -o (or use --explain)')
         return 1

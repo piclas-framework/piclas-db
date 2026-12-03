@@ -356,7 +356,7 @@ def add_extraction(store: Store, record_path: pathlib.Path, by: Optional[str] = 
     from piclas_db.sources.identify import Identified  # noqa: PLC0415
 
     record, data_path, table = check_extraction(store, record_path, by)
-    if not record.get('parameter_table') and not record.get('rate_table') and not record.get('raw_table'):
+    if not record.get('parameter_table') and not record.get('rate_table') and not record.get('raw_table') and not record.get('species_table'):
         record.setdefault('result', {})['rows'] = len(table.energy)
     zeroed = int(np.sum(table.cross_section < 0.0))
     if zeroed:
@@ -386,6 +386,16 @@ def check_extraction(store: Store, record_path: pathlib.Path, by: Optional[str] 
         problems = validate_source(record) + validate_rate_table(record, rate_rows)
         table = Table(np.zeros(0), np.zeros(0), None)
         record.setdefault('result', {}).update({'rows': len(rate_rows), 'reactions': len({str(row.key) for row in rate_rows})})
+    elif record.get('species_table'):  # species parameters (one row per species): species_tables.py
+        from piclas_db.species_tables import SpeciesTableError, read_species_table, validate_species_table  # noqa: PLC0415
+
+        try:
+            species_rows = read_species_table(data_path.read_text(encoding='utf-8'))
+        except SpeciesTableError as e:
+            raise LiteratureError(f'{data_path}: {e}') from e
+        problems = validate_source(record) + validate_species_table(record, species_rows)
+        table = Table(np.zeros(0), np.zeros(0), None)
+        record.setdefault('result', {}).update({'rows': len(species_rows), 'species': [row.species for row in species_rows]})
     elif record.get('raw_table'):  # raw copy of a reaction table: kept as printed, not used by builds
         with data_path.open(encoding='utf-8') as file:
             count = max(sum(1 for line in file if line.strip()) - 1, 0)

@@ -88,15 +88,17 @@ def fit_widths(natural: list[int], total: int, shrinkable: list[int]) -> list[in
     return widths
 
 
-def render(headers: list[str], rows: list[Row], width: Optional[int] = None, shrinkable: Optional[list[int]] = None, align_right: tuple[int, ...] = (), color: bool = False) -> list[str]:
-    """Lines of a table with box-drawing borders; cells of the shrinkable columns are wrapped to fit the width"""
+def render(headers: list[str], rows: list[Row], width: Optional[int] = None, shrinkable: Optional[list[int]] = None, align_right: tuple[int, ...] = (), color: bool = False, joined: tuple[int, ...] = ()) -> list[str]:
+    """Lines of a table with box-drawing borders; cells of the shrinkable columns are wrapped to fit the width; joined: columns
+    without a vertical line to the next one (a pair that belongs together, e.g. a value of the table and of the file)"""
     columns = len(headers)
     width = width or shutil.get_terminal_size((120, 24)).columns
     natural = [max([1, len(header), *(len(row.cells[index]) for row in rows)]) for index, header in enumerate(headers)]  # an empty column: width 1
     widths = fit_widths(natural, width - (3 * columns + 1), list(range(columns)) if shrinkable is None else shrinkable)
 
     def border(left: str, middle: str, right: str, line: str = '─') -> str:
-        return paint(left + middle.join(line * (size + 2) for size in widths) + right, 'dim', color)
+        parts = [line * (size + 2) + ((line if index in joined else middle) if index < columns - 1 else '') for index, size in enumerate(widths)]
+        return paint(left + ''.join(parts) + right, 'dim', color)
 
     def lines_of(cells: list[str], colors: list[Optional[str]], bold: bool = False, marks: Optional[dict[int, str]] = None) -> list[str]:
         wrapped = [textwrap.wrap(cell, size, break_long_words=True, break_on_hyphens=False) or [''] for cell, size in zip(cells, widths, strict=True)]
@@ -109,7 +111,8 @@ def render(headers: list[str], rows: list[Row], width: Optional[int] = None, shr
                 tint = 'bold' if bold else (colors[index] if index < len(colors) else None)
                 texts.append(paint_marked(text, tint, (marks or {}).get(index), color))
             bar = paint('│', 'dim', color)
-            out.append(f'{bar} ' + f' {bar} '.join(texts) + f' {bar}')
+            body = ''.join(text + ((' ' * 3 if index in joined else f' {bar} ') if index < columns - 1 else '') for index, text in enumerate(texts))
+            out.append(f'{bar} {body} {bar}')
         return out
 
     lines = [border('┌', '┬', '┐'), *lines_of(headers, [], bold=True), border('├', '┼', '┤')]

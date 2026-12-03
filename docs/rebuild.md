@@ -94,6 +94,20 @@ Example, `SpeciesDatabase.h5` against a store with the GEC LXCat downloads, Yoon
 The 74 unknown datasets are the downloads still missing (LXCat Phelps for H₂, N₂, CO₂, He; Hayashi for Xe; NIFS; Phelps 1990):
 with every download, the report shows what it covers.
 
+### Species
+
+With species parameter tables in the store ([literature.md](literature.md), e.g. Bird 1994, Tables A1–A3), `rebuild --explain` also
+compares the species attributes: one row per species, per attribute the h5 value and a column per table (✓ the same within 0.5 %,
+✗ with the value of the table; `~` dim: a diameter of a table at another Tref than the file's, not comparable). Only one section: `--section species` (or `cross-sections`, `reactions`).
+
+```
+┌─────────┬─────────────────────────────────┬──────────────────────────────┐
+│ Species │ dref   1987 1       A2       A3 │ Tref   1987 1   A1   A2   A3 │
+├─────────┼─────────────────────────────────┼──────────────────────────────┤
+│ N2      │ 4.07        ✓   ✗ 4.17   ✗ 4.11 │  273    ✗ 288    ✓    ✓    ✓ │
+└─────────┴─────────────────────────────────┴──────────────────────────────┘
+```
+
 ### Reactions
 
 With rate tables in the store ([literature.md](literature.md)), `rebuild --explain` also compares every Arrhenius reaction: per
