@@ -18,6 +18,7 @@ import pathlib
 # ----------------------------------------------------------------------------------------------------------------------------------
 # Third-party libraries
 # ----------------------------------------------------------------------------------------------------------------------------------
+import numpy as np
 import pytest
 import yaml
 
@@ -152,3 +153,23 @@ def test_rounded_and_molecular_columns() -> None:
     out = '\n'.join(terminal(checks, ['O2'], [table], 300))  # the attributes of molecular constants have units too (no KeyError)
     assert 'CharaTempVib' in out and 'h5 [K]' in out and 'h5 [eV]' in out and '≈ 2.08' in out
     assert summary(checks, ['O2']) == '1 species, 1 with values in species tables: 2 match, 1 rounded, 0 differ'
+
+
+def test_polyatomic_and_heats() -> None:
+    from piclas_db.species_tables import as_value, compare, formatted, si_values  # noqa: PLC0415
+
+    # invented fundamentals and rotational constants in the style of CCCBDB (cm⁻¹), not the real values
+    row = read_species_table('row,species,vib_modes,rot_constants\nCH4,CH4,2900 1500x2 3000*3 1300x3,5.2 5.2 5.2\n')[0]
+    record = {'columns': {'vib_modes': {'unit': 'cm-1'}, 'rot_constants': {'unit': 'cm-1'}}, 'constants': {}}
+    values = si_values(record, row)
+    vib, moments = values['CharaTempVib'], values['MomentOfInertia']
+    assert isinstance(vib, list) and isinstance(moments, list)
+    assert len(vib) == 9 and vib[1] == pytest.approx(1500 * 1.438777) and moments[0] == pytest.approx(2.799275e-44 / 520.0)  # h/(8 pi^2 c B)
+    stored = as_value(np.array([1500 * 1.438777, 2900 * 1.438777] + [1500 * 1.438777] + [3000 * 1.438777] * 3 + [1300 * 1.438777] * 3))
+    assert stored is not None and compare(stored, vib) == 'match'  # another order: compared sorted
+    assert compare([1.0, 2.0], [1.0, 2.0, 3.0]) == 'differs' and formatted([2206.0, 2206.0, 4342.0]) == '2206×2 4342'
+    heats = read_species_table('row,species,dfH_298,dfH_298_electron\nFe,Fe,415.47,\nFe+,FeIon1,,1180.0\n')
+    assert si_values({}, heats[0]) == pytest.approx({'HeatOfFormation_K': 415.47 / 8.314462618e-3})
+    assert si_values({}, heats[1])['HeatOfFormation_K'] == pytest.approx(1180.0 / 8.314462618e-3 - 2.5 * 298.15)  # thermal electron -> ion convention
+    with pytest.raises(SpeciesTableError):
+        read_species_table('row,species,vib_modes\nCH4,CH4,2900 abc\n')

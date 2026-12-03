@@ -3,6 +3,15 @@
 piclas-db starts with version 0.1.0. The minor version (0.x.0) is incremented with each development step until the tool is
 feature complete, which will be released as version 1.0.0. The version is defined in `pyproject.toml` only.
 
+## 0.90.0
+
+* species tables, polyatomic molecules: columns with several values (`vib_modes`: fundamentals in cm⁻¹, `1534x2` for degenerate
+  modes → `CharaTempVib` array; `rot_constants`: A B C in cm⁻¹ → `CharaTempRot` and `MomentOfInertia` = h/(8π²cB)); compared with
+  the file sorted, value by value; shown with degeneracies counted (`4195 2206×2 4342×3`)
+* species tables, heats of formation: `dfH_298` (kJ/mol, ion convention as ATcT) and `dfH_298_electron` (thermal electron
+  convention of NIST-JANAF; converted with −5/2 R·298.15 K per charge) → `HeatOfFormation_K` = ΔfH/R
+* units of wavenumber, energy and molar energy columns default to cm⁻¹, eV and kJ/mol
+
 ## 0.89.2
 
 * fix: `rebuild --explain`, `/Species` stopped with `KeyError: 'CharaTempVib'` as soon as a table of molecular constants was in the

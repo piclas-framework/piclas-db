@@ -525,7 +525,7 @@ def build(recipe: Recipe, resolutions: list[Resolution], allow_unreviewed: bool 
 def add_species_parameters(database: Database, selection: SpeciesParameterSelection, entries: dict[str, Optional[StoreEntry]], report: BuildReport, allow_unreviewed: bool) -> None:
     """Species attributes from a species parameter table (Bird 1994, Table A2: dref and Tref); every value named in the species'
     reference with table and row"""
-    from piclas_db.species_tables import ORDER, read_species_table, si_values, target  # noqa: PLC0415
+    from piclas_db.species_tables import ORDER, read_species_table, si_values, targets  # noqa: PLC0415
 
     source = selection.source
     entry = entries[str(source)]
@@ -545,7 +545,7 @@ def add_species_parameters(database: Database, selection: SpeciesParameterSelect
             if wanted_species:
                 report.notes.append(f'{source}: {row.species} is not a species of the database')
             continue
-        wanted = {target(name) for name in wanted_attributes or []}  # a recipe may name the column (alpha) or the attribute (alphaVSS)
+        wanted = {name for column in wanted_attributes or [] for name in targets(column)}  # a recipe may name the column (alpha) or the attribute (alphaVSS)
         values = {name: value for name, value in si_values(record, row).items() if not wanted or name in wanted}
         species.attributes.update(values)
         named = ', '.join(sorted(values, key=lambda name: ORDER.index(name) if name in ORDER else len(ORDER)))  # dref, Tref, omega, ...

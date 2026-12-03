@@ -407,7 +407,7 @@ def check_species_table(record: dict, data_path: pathlib.Path, database: Optiona
     """literature add -n of a species parameter table: every row as understood (SI values), with a database each value compared"""
     from piclas_db.common.style import command_line, marked, styled  # noqa: PLC0415
     from piclas_db.readers import read_database  # noqa: PLC0415
-    from piclas_db.species_tables import compare, read_species_table, si_values  # noqa: PLC0415
+    from piclas_db.species_tables import as_value, compare, formatted, read_species_table, si_values  # noqa: PLC0415
 
     from piclas_db.common.table import Row, render, use_color  # noqa: PLC0415
 
@@ -427,31 +427,28 @@ def check_species_table(record: dict, data_path: pathlib.Path, database: Optiona
         for name in attributes:
             value = values.get(name)
             stored_value = entry.attributes.get(name) if entry is not None else None
-            try:
-                stored = float(stored_value) if stored_value is not None else None  # ty: ignore[invalid-argument-type]  (numbers or 1-element arrays of an h5)
-            except (TypeError, ValueError):
-                stored = None
+            stored = as_value(stored_value) if stored_value is not None else None  # a number or a list (vibrational modes)
             if value is None:
                 cells += ['', ''] if database else ['']
                 colors += [None, None] if database else [None]
                 continue
             if not database:
-                cells.append(f'{value:.4g}')
+                cells.append(formatted(value))
                 colors.append(None)
             elif stored is None:
-                cells += [f'{value:.4g}', '–']
+                cells += [formatted(value), '–']
                 colors += [None, 'dim']
                 counts['missing'] += 1
             elif compare(stored, value, name) == 'match':
-                cells += [f'✓ {value:.4g}', f'{stored:.4g}']
+                cells += [f'✓ {formatted(value)}', formatted(stored)]
                 colors += ['green', 'dim']
                 counts['match'] += 1
             elif compare(stored, value, name) == 'rounded':
-                cells += [f'≈ {value:.4g}', f'{stored:.4g}']
+                cells += [f'≈ {formatted(value)}', formatted(stored)]
                 colors += ['yellow', 'yellow']
                 counts['rounded'] += 1
             else:
-                cells += [f'✗ {value:.4g}', f'{stored:.4g}']
+                cells += [f'✗ {formatted(value)}', formatted(stored)]
                 colors += ['red', 'red']
                 counts['differ'] += 1
         table_rows.append(Row(cells, colors=colors))
@@ -472,7 +469,7 @@ def check_species_table(record: dict, data_path: pathlib.Path, database: Optiona
 def compare_species_tables(first: pathlib.Path, second: pathlib.Path) -> int:
     """Two readings of one species parameter table (double entry): every species and value of the first against the second"""
     from piclas_db.common.style import command_line, marked, styled  # noqa: PLC0415
-    from piclas_db.species_tables import read_species_table  # noqa: PLC0415
+    from piclas_db.species_tables import formatted, read_species_table  # noqa: PLC0415
 
     tables = []
     for path in (first, second):
@@ -485,7 +482,9 @@ def compare_species_tables(first: pathlib.Path, second: pathlib.Path) -> int:
             differences.append(f'{name}: only in the {"second" if a is None else "first"} reading')
             continue
         differences.extend(
-            f'{name} {attribute}: {a.values.get(attribute, "–")} vs. {b.values.get(attribute, "–")}' for attribute in sorted(set(a.values) | set(b.values)) if a.values.get(attribute) != b.values.get(attribute)
+            f'{name} {attribute}: {formatted(a.values[attribute]) if attribute in a.values else "–"} vs. {formatted(b.values[attribute]) if attribute in b.values else "–"}'
+            for attribute in sorted(set(a.values) | set(b.values))
+            if a.values.get(attribute) != b.values.get(attribute)
         )
     if not differences:
         print(marked(f'the two readings agree ({len(tables[0])} species)', 'ok'))

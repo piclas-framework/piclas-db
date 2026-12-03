@@ -23,7 +23,13 @@ import io
 import math
 import re
 from dataclasses import dataclass, field
-from typing import Optional
+from collections.abc import Callable
+from typing import Optional, Union
+
+# ----------------------------------------------------------------------------------------------------------------------------------
+# Third-party libraries
+# ----------------------------------------------------------------------------------------------------------------------------------
+import numpy as np
 
 # ----------------------------------------------------------------------------------------------------------------------------------
 # Local imports
@@ -34,7 +40,11 @@ from piclas_db.store import Store, StoreEntry
 LENGTH_UNITS = {'m': 1.0, 'cm': 1.0e-2, 'nm': 1.0e-9, 'a': 1.0e-10, 'å': 1.0e-10, 'angstrom': 1.0e-10, 'pm': 1.0e-12}
 WAVENUMBER_UNITS = {'cm-1': 100.0, 'cm^-1': 100.0, '1/cm': 100.0, 'm-1': 1.0, 'm^-1': 1.0, '1/m': 1.0}  # -> 1/m
 ENERGY_UNITS = {'ev': 1.0, 'cm-1': 1.239841984e-4, 'cm^-1': 1.239841984e-4, 'kj/mol': 1.036427230e-2, 'kcal/mol': 4.336410e-2}  # -> eV
+MOLAR_ENERGY_UNITS = {'kj/mol': 1.0, 'kcal/mol': 4.184, 'j/mol': 1.0e-3}  # -> kJ/mol
 HC_K = 1.438776877e-2  # second radiation constant h c / k in m K (CODATA 2018): characteristic temperature = wavenumber (1/m) * HC_K
+H_8PI2C = 2.799275e-44  # h / (8 pi^2 c) in kg m: moment of inertia = H_8PI2C / rotational constant (1/m)
+GAS_CONSTANT = 8.314462618e-3  # kJ/(mol K)
+ELECTRON_ENTHALPY_298 = 2.5 * 298.15  # H(298.15 K) - H(0) of the electron gas in K (5/2 R T / R): thermal electron -> ion convention
 ATTRIBUTES = {  # table column -> (unit kind, SI unit of the column); dimensionless columns have no unit
     'dref': ('length', 'm'),
     'Tref': ('temperature', 'K'),
@@ -44,25 +54,71 @@ ATTRIBUTES = {  # table column -> (unit kind, SI unit of the column); dimensionl
     'omega_e': ('wavenumber', '1/m'),  # vibrational constant (Huber & Herzberg 1979: ωe in cm⁻¹) -> CharaTempVib = ωe h c / k
     'B_e': ('wavenumber', '1/m'),  # rotational constant (Be in cm⁻¹) -> CharaTempRot = Be h c / k
     'D0': ('energy', 'eV'),  # dissociation energy from the lowest level (D0⁰) -> Ediss_eV
+    'vib_modes': ('wavenumber', '1/m'),  # several values: fundamentals of a polyatomic molecule (CCCBDB, cm⁻¹; 1534x2 = degenerate)
+    'rot_constants': ('wavenumber', '1/m'),  # several values: rotational constants A B C (one B for linear molecules)
+    'dfH_298': ('molar_energy', 'kJ/mol'),  # enthalpy of formation at 298.15 K, ion convention (as ATcT) -> HeatOfFormation_K
+    'dfH_298_electron': ('molar_energy', 'kJ/mol'),  # the same in the thermal electron convention (NIST-JANAF ions)
 }
-CONVERTED = {  # table column -> (PICLas attribute, factor, offset) applied to the SI value of the column
-    'viscosity_index': ('omega', 1.0, -0.5),
-    'alpha': ('alphaVSS', 1.0, 0.0),
-    'omega_e': ('CharaTempVib', HC_K, 0.0),
-    'B_e': ('CharaTempRot', HC_K, 0.0),
-    'D0': ('Ediss_eV', 1.0, 0.0),
+LIST_COLUMNS = ('vib_modes', 'rot_constants')  # cells with several numbers separated by spaces, 'value x n' for n equal ones
+ORDER = ['dref', 'Tref', 'omega', 'alphaVSS', 'CharaTempVib', 'CharaTempRot', 'MomentOfInertia', 'Ediss_eV', 'HeatOfFormation_K']  # in the terminal
+Value = Union[float, list[float]]
+
+
+def charge_of(species: str) -> int:
+    """Charge from the PICLas name: NIon1 -> 1, XeIon5 -> 5, N2 -> 0"""
+    match = re.search(r'Ion(\d+)$', species)
+    return int(match.group(1)) if match else 0
+
+
+CONVERSIONS: dict[str, list[tuple[str, Callable[[float, str], float]]]] = {  # column -> PICLas attributes and f(SI value, species)
+    'viscosity_index': [('omega', lambda value, _: value - 0.5)],
+    'alpha': [('alphaVSS', lambda value, _: value)],
+    'omega_e': [('CharaTempVib', lambda value, _: value * HC_K)],
+    'B_e': [('CharaTempRot', lambda value, _: value * HC_K)],
+    'D0': [('Ediss_eV', lambda value, _: value)],
+    'vib_modes': [('CharaTempVib', lambda value, _: value * HC_K)],
+    'rot_constants': [('CharaTempRot', lambda value, _: value * HC_K), ('MomentOfInertia', lambda value, _: H_8PI2C / value)],
+    'dfH_298': [('HeatOfFormation_K', lambda value, _: value / GAS_CONSTANT)],
+    'dfH_298_electron': [('HeatOfFormation_K', lambda value, species: value / GAS_CONSTANT - ELECTRON_ENTHALPY_298 * charge_of(species))],
 }
-ORDER = ['dref', 'Tref', 'omega', 'alphaVSS', 'CharaTempVib', 'CharaTempRot', 'Ediss_eV']  # PICLas attributes in the terminal
 
 
-def target(column: str) -> str:
-    """PICLas attribute of a table column: viscosity_index -> omega, alpha -> alphaVSS, omega_e -> CharaTempVib"""
-    return CONVERTED.get(column, (column, 1.0, 0.0))[0]
+def targets(column: str) -> list[str]:
+    """PICLas attributes of a table column: viscosity_index -> omega, rot_constants -> CharaTempRot, MomentOfInertia"""
+    return [name for name, _ in CONVERSIONS.get(column, [(column, lambda value, _: value)])]
 
 
-def convert(column: str, value: float) -> float:
-    _, scale, offset = CONVERTED.get(column, (column, 1.0, 0.0))
-    return value * scale + offset
+def convert(column: str, value: Value, species: str = '') -> dict[str, Value]:
+    """The PICLas attributes of a column value in SI units (lists element by element)"""
+    result: dict[str, Value] = {}
+    for name, function in CONVERSIONS.get(column, [(column, lambda value, _: value)]):
+        result[name] = [function(item, species) for item in value] if isinstance(value, list) else function(value, species)
+    return result
+
+
+def as_value(stored: object) -> Optional[Value]:
+    """A value of an h5 attribute as a number or a list of numbers (None: not numeric)"""
+    try:
+        array = np.asarray(stored, dtype=float).ravel()
+    except (TypeError, ValueError):
+        return None
+    if array.size == 0:
+        return None
+    return float(array[0]) if array.size == 1 else [float(item) for item in array]
+
+
+def formatted(value: Value, scale: float = 1.0) -> str:
+    """4.17, or the values of a list with degenerate ones counted: '4195 2206×2 4342×3'"""
+    if not isinstance(value, list):
+        return f'{value / scale:.4g}'
+    parts: list[list] = []
+    for item in value:
+        text = f'{item / scale:.4g}'
+        if parts and parts[-1][0] == text:
+            parts[-1][1] += 1
+        else:
+            parts.append([text, 1])
+    return ' '.join(text if count == 1 else f'{text}×{count}' for text, count in parts)
 
 
 RELATIVE_TOLERANCE = 5.0e-3  # a printed value with 3 digits (4.17) against a converted one
@@ -76,12 +132,12 @@ class SpeciesTableError(Exception):
 class SpeciesRow:
     row: str
     species: str
-    values: dict[str, float] = field(default_factory=dict)  # attribute -> value as printed (unit of the record)
+    values: dict[str, Value] = field(default_factory=dict)  # column -> value(s) as printed (unit of the record)
 
 
 def species_record(attributes: list[str], constants: dict[str, float]) -> dict:
     """Parts of an extraction record for a species parameter table (literature template --species-parameters)"""
-    units = {'length': '1e-10 m', 'temperature': 'K', 'dimensionless': None, 'wavenumber': 'cm-1', 'energy': 'eV'}
+    units = {'length': '1e-10 m', 'temperature': 'K', 'dimensionless': None, 'wavenumber': 'cm-1', 'energy': 'eV', 'molar_energy': 'kJ/mol'}
     return {
         'species_table': True,
         'columns': {name: {'unit': units[ATTRIBUTES[name][0]]} for name in attributes},
@@ -95,9 +151,9 @@ def factor(attribute: str, unit: Optional[str]) -> float:
     kind = ATTRIBUTES[attribute][0]
     if kind == 'dimensionless':
         return 1.0
-    if kind in ('wavenumber', 'energy'):
-        units = WAVENUMBER_UNITS if kind == 'wavenumber' else ENERGY_UNITS
-        key = (unit or '').strip().lower().replace('⁻¹', '-1').replace(' ', '')
+    if kind in ('wavenumber', 'energy', 'molar_energy'):
+        units = {'wavenumber': WAVENUMBER_UNITS, 'energy': ENERGY_UNITS, 'molar_energy': MOLAR_ENERGY_UNITS}[kind]
+        key = (unit or {'wavenumber': 'cm-1', 'energy': 'eV', 'molar_energy': 'kJ/mol'}[kind]).strip().lower().replace('⁻¹', '-1').replace(' ', '')  # no unit: as the template writes it
         if key not in units:
             raise SpeciesTableError(f'{attribute}: unknown unit {unit!r} ({", ".join(units)})')
         return units[key]
@@ -110,6 +166,17 @@ def factor(attribute: str, unit: Optional[str]) -> float:
     if not match or match.group(2) not in LENGTH_UNITS:
         raise SpeciesTableError(f'{attribute}: unknown unit {unit!r} (e.g. "1e-10 m", "A", "nm")')
     return (float(match.group(1)) if match.group(1) else 1.0) * LENGTH_UNITS[match.group(2)]
+
+
+def numbers_of(cell: str) -> list[float]:
+    """'2917 1534x2 3019x3' -> [2917, 1534, 1534, 3019, 3019, 3019] (also '1534*2', separators space, ';' or '/')"""
+    numbers = []
+    for token in re.split(r'[\s;/]+', cell.strip()):
+        value, _, count = token.replace('*', 'x').replace('×', 'x').partition('x')
+        numbers += [float(value)] * (int(count) if count else 1)
+    if not numbers:
+        raise ValueError(cell)
+    return numbers
 
 
 def read_species_table(text: str) -> list[SpeciesRow]:
@@ -127,14 +194,14 @@ def read_species_table(text: str) -> list[SpeciesRow]:
     rows = []
     for number, cells in enumerate(reader, start=2):
         cells = [cell.strip() for cell in cells] + [''] * (len(header) - len(cells))  # noqa: PLW2901
-        values = {}
+        values: dict[str, Value] = {}
         for name, cell in zip(header[2:], cells[2:], strict=False):
             if not cell:
                 continue
             try:
-                values[name] = float(cell)
+                values[name] = numbers_of(cell) if name in LIST_COLUMNS else float(cell)
             except ValueError as e:
-                raise SpeciesTableError(f'line {number}: {name} {cell!r} is not a number') from e
+                raise SpeciesTableError(f'line {number}: {name} {cell!r} is not a number' + (' (or numbers separated by spaces, 1534x2 for two equal ones)' if name in LIST_COLUMNS else '')) from e
         rows.append(SpeciesRow(cells[0] or str(number - 1), cells[1], values))
     return rows
 
@@ -165,15 +232,16 @@ def validate_species_table(record: dict, rows: list[SpeciesRow]) -> list[str]:
     return problems
 
 
-def si_values(record: dict, row: SpeciesRow) -> dict[str, float]:
-    """The attributes of a row in SI units, with the constants of the record (e.g. Tref = 273 K)"""
+def si_values(record: dict, row: SpeciesRow) -> dict[str, Value]:
+    """The PICLas attributes of a row in SI units, with the constants of the record (e.g. Tref = 273 K)"""
     columns = record.get('columns') or {}
-    values = {}
+    values: dict[str, Value] = {}
     for name, value in row.values.items():
-        values[target(name)] = convert(name, value * factor(name, (columns.get(name) or {}).get('unit')))  # Bird's index 0.74 -> omega 0.24
-    constants = {}
+        scale = factor(name, (columns.get(name) or {}).get('unit'))
+        values.update(convert(name, [item * scale for item in value] if isinstance(value, list) else value * scale, row.species))
+    constants: dict[str, Value] = {}
     for name, value in (record.get('constants') or {}).items():  # a constant may be a converted column too (Bird 1987: viscosity index 0.7)
-        constants[target(str(name))] = convert(str(name), float(value))
+        constants.update(convert(str(name), float(value), row.species))
     return {**constants, **values}
 
 
@@ -217,22 +285,33 @@ def rounded_from(stored: float, value: float) -> bool:
     return math.isclose(float(f'{value:.{digits}g}'), stored, rel_tol=1.0e-12, abs_tol=0.0)
 
 
-def compare(stored: float, value: float, attribute: str = '') -> str:
-    """match (within 0.5 %), rounded (the table's value rounded to the stored digits; not for Tref, a condition) or differs"""
+def compare_number(stored: float, value: float, attribute: str = '') -> str:
     if abs(stored - value) <= RELATIVE_TOLERANCE * abs(value):
         return 'match'
     return 'rounded' if attribute != 'Tref' and rounded_from(stored, value) else 'differs'
+
+
+def compare(stored: Value, value: Value, attribute: str = '') -> str:
+    """match (within 0.5 %), rounded (the table's value rounded to the stored digits; not for Tref, a condition) or differs; lists
+    (vibrational modes) are compared sorted, value by value"""
+    if not isinstance(stored, list) and not isinstance(value, list):
+        return compare_number(stored, value, attribute)
+    first, second = sorted(stored if isinstance(stored, list) else [stored]), sorted(value if isinstance(value, list) else [value])
+    if len(first) != len(second):
+        return 'differs'
+    statuses = {compare_number(a, b, attribute) for a, b in zip(first, second, strict=True)}
+    return 'differs' if 'differs' in statuses else 'rounded' if 'rounded' in statuses else 'match'
 
 
 @dataclass
 class SpeciesCheck:
     species: str
     attribute: str
-    value: float  # in the database
+    value: Value  # in the database
     status: str  # match, rounded, differs
     table: str
     row: str
-    expected: float
+    expected: Value
 
 
 def explain_species(species: dict, tables: list[StoredTable]) -> list[SpeciesCheck]:
@@ -246,10 +325,9 @@ def explain_species(species: dict, tables: list[StoredTable]) -> list[SpeciesChe
             for name, expected in si_values(table.record, row).items():
                 if name not in attributes:
                     continue
-                try:
-                    value = float(attributes[name])  # ty: ignore[invalid-argument-type]  (numbers or 1-element arrays of an h5)
-                except (TypeError, ValueError):
-                    continue  # several values (polyatomic CharaTempVib)
+                value = as_value(attributes[name])
+                if value is None:
+                    continue
                 status = compare(value, expected, name)
                 checks.append(SpeciesCheck(row.species, name, value, status, table.name.removeprefix('literature/'), row.row, expected))
     return checks
@@ -268,7 +346,7 @@ def other_tref(check: SpeciesCheck, checks: list[SpeciesCheck]) -> bool:
     return any(other.attribute == 'Tref' and other.status == 'differs' and other.species == check.species and other.table == check.table for other in checks)
 
 
-UNITS = {'dref': 'm', 'Tref': 'K', 'CharaTempVib': 'K', 'CharaTempRot': 'K', 'Ediss_eV': 'eV'}  # PICLas attribute -> unit (others dimensionless)
+UNITS = {'dref': 'm', 'Tref': 'K', 'CharaTempVib': 'K', 'CharaTempRot': 'K', 'MomentOfInertia': 'kg m²', 'Ediss_eV': 'eV', 'HeatOfFormation_K': 'K'}  # PICLas attribute -> unit (others dimensionless)
 
 
 def unit_of(name: str) -> str:
@@ -289,8 +367,8 @@ def species_matrix(checks: list[SpeciesCheck], species: list[str], groups: list[
             right.append(len(headers))
             headers.append(labels[key])
 
-    def number(name: str, value: float) -> str:
-        return f'{value / SCALES.get(name, (1.0, ""))[0]:.4g}'
+    def number(name: str, value: Value) -> str:
+        return formatted(value, SCALES.get(name, (1.0, ''))[0])
 
     rows = []
     for species_name in species:
