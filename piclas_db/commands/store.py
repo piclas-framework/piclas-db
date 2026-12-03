@@ -21,6 +21,7 @@ import pathlib
 # Local imports
 # ----------------------------------------------------------------------------------------------------------------------------------
 from piclas_db import git, wanted
+from piclas_db.common.style import command_line
 from piclas_db.store import META_SUFFIX, Store
 # ==================================================================================================================================
 
@@ -61,7 +62,8 @@ def commit_pending(store: Store) -> int:
     elif notes:
         message += f': {", ".join(notes)}'
     git.commit(store.root, files, message)
-    print(f'Committed {len(files)} file(s)' + (f' (notes: {", ".join(notes)})' if notes else '') + '; push with piclas-db push')
+    print(f'Committed {len(files)} file(s)' + (f' (notes: {", ".join(notes)})' if notes else ''))
+    print(command_line('piclas-db push', 'the commits into the private repository', indent=2))
     rest = git.changes(store.root)
     if rest:
         print(f'Still uncommitted (not store files): {len(rest)}; see git -C {store.root} status')
@@ -91,7 +93,7 @@ def check(store: Store, remove: Optional[list[str]]) -> int:
         store.write_index()
         if store.is_repository:
             git.commit(store.root, paths, f'Remove redundant LXCat download(s): {", ".join(remove)}')
-            print(styled('  next: piclas-db push', 'command'))
+            print(command_line('piclas-db push', 'the removal into the private repository', indent=2))
         return 0
     for item in files:
         print(marked(f'redundant  {item.entry.relative}: all processes also in {", ".join(item.covered_by)}', 'check'))
@@ -101,7 +103,7 @@ def check(store: Store, remove: Optional[list[str]]) -> int:
         print(marked('no redundant LXCat files, no conflicts', 'ok'))
     if files:
         print(styled('  remove them (the files they are in stay; builds use each process once anyway):', 'quiet'))
-        print(styled(f'    piclas-db store --remove {" ".join(str(item.entry.relative) for item in files)}', 'command'))
+        print(command_line(f'piclas-db store --remove {" ".join(str(item.entry.relative) for item in files)}', 'removes these files (only redundant ones can be removed)'))
     if conflicts:
         print(styled('  a conflict stops every build that uses the process: find out which download is right (LXCat time machine), and', 'quiet'))
         print(styled('  pin the right file in the recipe with @sha256', 'quiet'))
@@ -124,7 +126,8 @@ def run(args: argparse.Namespace) -> int:
             print(f'  {len(changed)} uncommitted change(s) in the clone of the private repository:')
             for line in changed[:10]:
                 print(f'    {line}')
-            print('  Files that belong in the store and your notes (notes/): piclas-db store --commit; anything else: remove it (git -C <store> status)')
+            print(command_line('piclas-db store --commit', 'commits files that belong in the store and your notes (notes/)'))
+            print(command_line('git -C <store> status', 'anything else: look at it and remove it'))
     if args.check or args.remove:
         return check(store, args.remove)
     if args.verify:

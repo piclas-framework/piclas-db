@@ -18,7 +18,7 @@ The provenance stored in an old file is used to find out which original data it 
   (SPECIES: e / Ar) -> LXCat database and species; ion-neutral pairs without header (e.g. Ar-ArIon1) -> 'Ar^+ / Ar'
 * cross-sections with an LXCat header but without database name: identified by species, process and update time in the LXCat
   downloads of the store (the update time is unique per LXCat process)
-* electronic levels with a NIST reference, or all levels with --levels-from-nist -> NIST ASD levels of the species
+* electronic levels of atoms and atomic ions (and of species with a NIST reference, or all with --levels-from-nist) -> NIST ASD
 
 * reactions -> the rate table row (literature extraction) with the same C, n and T_d, preferably from the paper of one of the
   reaction's chemistry models; reactions in no table keep their values as 'arrhenius' with 'source unknown'
@@ -166,11 +166,110 @@ def derive(database: Database, store: Store, levels_from_nist: bool = False) -> 
         if species_entry.electronic_levels is None:
             continue
         reference = species_entry.provenance.reference or ''
-        if levels_from_nist or 'nist' in reference.lower():
+        kind = atomic_kind(species_entry.name)
+        path = f'/Species/{species_entry.name}/ElectronicLevel'
+        if kind == 'bare nucleus':  # no electrons: no spectrum in NIST ASD; PICLas needs one level, g = 1 at E = 0
+            derivation.unresolved.append(f'{path}: bare nucleus, no levels in NIST ASD (one level g = 1, E = 0: copied)')
+        elif kind == 'atom' or levels_from_nist or 'nist' in reference.lower():  # atoms and atomic ions: always NIST ASD
             derivation.recipe.levels.append(LevelSelection(source=Requirement('nist-asd', f'levels/{slug(species_entry.name)}'), species=species_entry.name))
         else:
-            derivation.unresolved.append(f'/Species/{species_entry.name}/ElectronicLevel: no NIST reference (use --levels-from-nist)')
+            derivation.unresolved.append(f'{path}: molecule, not in NIST ASD (molecular constants, e.g. Huber and Herzberg 1979: not implemented yet)')
     return derivation
+
+
+ELEMENTS = [
+    'H',
+    'He',
+    'Li',
+    'Be',
+    'B',
+    'C',
+    'N',
+    'O',
+    'F',
+    'Ne',
+    'Na',
+    'Mg',
+    'Al',
+    'Si',
+    'P',
+    'S',
+    'Cl',
+    'Ar',
+    'K',
+    'Ca',
+    'Sc',
+    'Ti',
+    'V',
+    'Cr',
+    'Mn',
+    'Fe',
+    'Co',
+    'Ni',
+    'Cu',
+    'Zn',
+    'Ga',
+    'Ge',
+    'As',
+    'Se',
+    'Br',
+    'Kr',
+    'Rb',
+    'Sr',
+    'Y',
+    'Zr',
+    'Nb',
+    'Mo',
+    'Tc',
+    'Ru',
+    'Rh',
+    'Pd',
+    'Ag',
+    'Cd',
+    'In',
+    'Sn',
+    'Sb',
+    'Te',
+    'I',
+    'Xe',
+    'Cs',
+    'Ba',
+    'La',
+    'Ce',
+    'Pr',
+    'Nd',
+    'Pm',
+    'Sm',
+    'Eu',
+    'Gd',
+    'Tb',
+    'Dy',
+    'Ho',
+    'Er',
+    'Tm',
+    'Yb',
+    'Lu',
+    'Hf',
+    'Ta',
+    'W',
+    'Re',
+    'Os',
+    'Ir',
+    'Pt',
+    'Au',
+    'Hg',
+    'Tl',
+    'Pb',
+    'Bi',
+]  # atomic number = position + 1
+
+
+def atomic_kind(species: str) -> str:
+    """'atom' (also atomic ions: Ar, ArIon1, CIon5), 'bare nucleus' (no electrons left: HIon1, HeIon2, CIon6) or 'molecule'"""
+    match = re.fullmatch(r'([A-Z][a-z]?)(?:Ion(\d+))?', species)
+    if not match or match.group(1) not in ELEMENTS:
+        return 'molecule'
+    return 'bare nucleus' if int(match.group(2) or 0) >= ELEMENTS.index(match.group(1)) + 1 else 'atom'
 
 
 def recipe_yaml(recipe: Recipe, unresolved: list[str]) -> dict[str, object]:

@@ -49,9 +49,14 @@ def run(args: argparse.Namespace) -> int:
             print('Without access to the private repository, continue with the local store and manual downloads (piclas-db guide, piclas-db import).')
         return 1
 
+    from piclas_db.common.style import command_line  # noqa: PLC0415
+
     for resolution in resolutions:
-        location = resolution.entry.relative if resolution.entry else f'download by hand (piclas-db guide {resolution.requirement}), then piclas-db import'
-        print(f'  {resolution.origin.value:20s} {resolution.requirement}: {location}')
+        if resolution.entry:
+            print(f'  {resolution.origin.value:20s} {resolution.requirement}: {resolution.entry.relative}')
+        else:
+            print(f'  {resolution.origin.value:20s} {resolution.requirement}: not downloaded automatically')
+            print(command_line(f'piclas-db guide {resolution.requirement}', 'how to download it by hand; then piclas-db import <file>', indent=6))
     if resolutions:
         counts = Counter(resolution.origin for resolution in resolutions)
         print(f'{len(resolutions)} needed: ' + ', '.join(f'{counts[origin]} {origin.value}' for origin in Origin if counts[origin]))

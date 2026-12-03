@@ -279,11 +279,15 @@ def reaction_row(line: list[Word]) -> bool:
     return arrow and any(re.search(r'\d\.\d|\d{2}', text) for text in texts[1:])
 
 
+EMPTY_CELLS = ('—', '–', '-', '…', '...')  # placeholders of empty cells in data tables
+
+
 def tabular(line: list[Word]) -> bool:
     """Data row: at least two numbers, and numbers are the majority of the words (header lines like 'n = 2' are not data); or a row of a
     reaction table (species and an arrow are words, not numbers)"""
     count = numeric_count(line)
-    return (count >= 2 and count >= 0.5 * len(line)) or reaction_row(line)
+    empty = sum(1 for word in line if word.text in EMPTY_CELLS)  # '—' where a table has no value (an ion not formed): a cell, not text
+    return (count >= 2 and count + empty >= 0.5 * len(line)) or reaction_row(line)
 
 
 def find_captions(words: list[Word], number: str) -> list[tuple[Word, str]]:
@@ -421,14 +425,19 @@ def table_on_page(page: Any, number: str, use_ocr: bool) -> Optional[Table]:
         caption_text = candidate_text
         # the caption's column of a two-column page; if no table is found there, the whole width (a table across the page, whose
         # columns may leave the middle free, e.g. reactions on the left and rate coefficients on the right)
+        found = []  # (rows, number of data lines, number of columns) of the caption's column and of the whole width
         for words in (column_of_caption(all_words, caption, float(page.width)), all_words):
             lines = lines_of(words)
             caption_line = next(i for i, line in enumerate(lines) if caption in line)
             below = block(lines, caption_line + 1, +1)
             above = block(lines, caption_line - 1, -1)
-            rows = below if sum(tabular(line) for line in below) >= sum(tabular(line) for line in above) else above
-            if sum(tabular(line) for line in rows) >= 2:
-                break
+            candidate = below if sum(tabular(line) for line in below) >= sum(tabular(line) for line in above) else above
+            data_lines = [line for line in candidate if tabular(line)]
+            found.append((candidate, len(data_lines), len(columns(data_lines)) if data_lines else 0))
+        # the whole width wins when it has the same data lines with more columns: a table across the page whose middle is free
+        # (Krishnakumar 1988, Table 6: Kr on the left half, Xe on the right) is not a two-column page
+        column, width = found
+        rows = width[0] if width[1] >= 2 and width[1] >= column[1] and width[2] > column[2] else (column[0] if column[1] >= 2 else width[0])
         if sum(tabular(line) for line in rows) >= 2:
             break
     else:

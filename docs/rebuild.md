@@ -26,7 +26,9 @@ If the old file was built by piclas-db, its embedded recipe is used (see the pro
      (`Ar-ArIon1`) are `Ar^+ / Ar`
    * cross-sections with an LXCat header but without database name: identified by species, process and update time in the LXCat
      downloads of the store (the update time is unique per LXCat process); download candidates first, then rebuild again
-   * electronic levels with a NIST reference, or all levels with `--levels-from-nist`
+   * electronic levels of all atoms and atomic ions from NIST ASD (whatever the old file's reference says); bare nuclei (H⁺, He²⁺,
+     C⁶⁺) have no NIST spectrum and keep their one level; molecules are listed as not rebuilt (molecular constants: not implemented
+     yet); `--levels-from-nist` also tries NIST for the other species
    * if a matching file is in the store, the recipe pins it with its sha256
 2. **Locate the original files**: local store, private repository; missing files are listed with the download guide, and
    rebuild stops (import them and run rebuild again).

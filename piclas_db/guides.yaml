@@ -2,7 +2,8 @@
 # Websites change: the steps describe the current navigation, the downloaded file is always checked by 'piclas-db import'.
 # Placeholders: {databases}, {projectile}, {species}, {file}, {spectrum}, {dataset} (highlighted in the output: they differ per dataset)
 # Per provider: imports (data piclas-db reads and builds from), not_yet (data of the provider that is not implemented), dataset
-# (what 'piclas-db guide' asks for in the menu, with an example); name, url and description: the columns of the menu
+# (what 'piclas-db guide' asks for in the menu, with an example); name, url and description: the columns of the menu;
+# automatic (sources piclas-db downloads itself): dataset pattern, question and default list of the selection
 lxcat:
   name: LXCat
   url: https://nl.lxcat.net
@@ -36,6 +37,10 @@ nist-asd:
   url: https://physics.nist.gov/asd
   description: Atomic Spectra Database, energy levels of atoms and ions
   dataset: {ask: 'levels/species (PICLas name)', example: levels/arion1}
+  automatic:  # piclas-db downloads these itself (piclas-db fetch); the guide offers a selection list
+    dataset: levels/{item}
+    ask: 'species, PICLas names separated by blanks or commas (e.g. arion2 kr)'
+    defaults: [ar, arion1, c, cion1, cion2, cion3, cion4, cion5, fe, feion1, h, he, heion1, n, nion1, o, oion1, xe, xeion1]
   imports:
     - 'energy levels of atoms and atomic ions (also fetched automatically: piclas-db fetch), built into the electronic levels'
   not_yet:
@@ -89,6 +94,16 @@ atct:
   url: https://atct.anl.gov
   description: Active Thermochemical Tables, heats of formation and masses
   dataset: {ask: 'species (PICLas name)', example: co2}
+  automatic:
+    dataset: '{item}'
+    ask: 'ATcT IDs separated by blanks, e.g. 630-08-0*0'
+    # PICLas species and the ATcT IDs piclas-db atct map found for SpeciesDatabase.h5 (docs/atct.md); others: atct map or search
+    defaults: {ar: 7440-37-1*0, arion1: 14791-69-6*0, c: 7440-44-0*0, cion6: 16249-02-8*0, co: 630-08-0*0, n2: 7727-37-9*0, h3ion1: 28132-48-1*0}
+    empty: |
+      ATcT records are downloaded by their ID. Find the IDs of further species with
+        piclas-db atct map SpeciesDatabase.h5      (the IDs of all species of a database, checked against its masses)
+        piclas-db atct search "carbon monoxide"    (one species by name or formula)
+      A build or rebuild downloads the records of its recipe by itself.
   terms: Cite ATcT (version given in the file) as the source of heats of formation.
   imports:
     - heats of formation and masses of species (fetched automatically by piclas-db fetch, or a saved ATcT page)
@@ -104,7 +119,8 @@ nifs:
   dataset: {ask: 'species or process, e.g. xe-ionization', example: xe-ionization}
   terms: >
     Only registered users (NIFS staff and collaborators) may use the databases, for plasma and fusion research; copies are for
-    personal use and may be kept for four weeks (NIFS regulations 2, 3, 6). NIFS files must therefore not be kept in the store.
+    personal use and may be kept for four weeks (NIFS regulations 2, 3, 6: https://dbshino.nifs.ac.jp/help/help2e.html, not linked
+    from the entrance page). NIFS files must therefore not be kept in the store.
   imports:
     - "the papers NIFS cites (piclas-db guide literature/<key>): NIFS data reach the store that way"
   not_yet:

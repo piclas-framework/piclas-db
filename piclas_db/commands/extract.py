@@ -14,6 +14,7 @@
 # Standard libraries
 # ----------------------------------------------------------------------------------------------------------------------------------
 import argparse
+import dataclasses
 import importlib.metadata
 import itertools
 import operator
@@ -165,6 +166,37 @@ def column_roles(text: Optional[str]) -> Optional[dict[str, str]]:
     return {key.strip(): value.strip() for key, value in (item.split('=', 1) for item in text.split(',') if '=' in item)}
 
 
+AREA_RANGE = (1.0e-28, 1.0e-14)  # m^2: cross sections of atomic collisions lie well inside (1e-12 to 1e+2 Å^2)
+
+
+def implausible_area(csv_file: pathlib.Path, unit: str) -> Optional[str]:
+    """A warning when the values with their unit are no cross sections: 140 'cm^2' (a garbled header lost the 10^-18) is 1.4e-2 m^2"""
+    from piclas_db.literature import AREA_UNITS, LiteratureError, unit_factor  # noqa: PLC0415
+
+    try:
+        factor = unit_factor(unit, AREA_UNITS)
+        values = [float(line.split(',')[1]) for line in csv_file.read_text().splitlines()[2:] if line.strip()]
+    except (LiteratureError, OSError, ValueError, IndexError):
+        return None
+    positive = [value for value in values if value > 0.0]
+    if not positive:
+        return None
+    low, high = min(positive) * factor, max(positive) * factor
+    if AREA_RANGE[0] <= low and high <= AREA_RANGE[1]:
+        return None
+    return f'unit {unit}: the values would be {low:.3g} to {high:.3g} m^2, no cross sections (a power of ten missing or garbled in the header?): set it from the page'
+
+
+def spanning_unit(header: list[str]) -> Optional[tuple[str, int]]:
+    """A unit printed once above all value columns ('σ(×10−18 cm2)' over Kr+ ... Xe (total), Krishnakumar 1988) ends up in the
+    header of the one column below it: the unit and that column, when no other value column has a unit of its own"""
+    units = [(index, header_unit(text)) for index, text in enumerate(header) if index > 0]
+    with_unit = [(index, unit) for index, unit in units if unit]
+    if len(with_unit) == 1 and len(units) > 2:
+        return with_unit[0][1], with_unit[0][0]
+    return None
+
+
 def halves_stacked(table: Table) -> Optional[Table]:
     """A table printed in two halves side by side, recognised by its header repeating (Man et al. 1987: 'Mean electron energy',
     'Measured cross section', 'Total error' twice): the right half's rows below the left half's, empty rows dropped; of each pair of
@@ -214,7 +246,15 @@ def series_report(output: pathlib.Path, table: Table, written: list[tuple[str, i
         keep.append(path)
         lines.extend(('    ' + marked(f'{series}: {count} values ({units})', 'ok') + styled(f'  -> {output / series}.csv', 'quiet'), styled(f'        header: {header}', 'quiet')))
         unit = str(record['columns']['cross_section']['unit'] or '')
-        if re.search(r'10\s*[-−]', header) and not re.search(r'e-?\d', unit):
+        implausible = implausible_area(output / f'{series}.csv', unit)
+        if implausible:
+            lines.extend(
+                (
+                    '        ' + marked(implausible, 'error'),
+                    '          ' + styled(f'piclas-db literature set {path} "unit=<as on the page, e.g. 1e-18 cm^2>"', 'command'),
+                )
+            )
+        elif re.search(r'10\s*[-−]', header) and not re.search(r'e-?\d', unit):
             lines.extend(
                 (
                     '        ' + marked(f'unit read as {unit}, but the header has a power of ten the text layer garbled: set it from the page', 'check'),
@@ -420,6 +460,10 @@ def write_table(args: argparse.Namespace, paper: StoreEntry, table: Table, outpu
         table = stacked
     parsed = [parse_number(row[0]) for row in table.rows]
     energies = [value for value in parsed if value is not None]
+    if len(energies) == len(parsed) > 2 and all(b < a for a, b in itertools.pairwise(energies)):  # printed from high to low energies
+        print(styled(f'  energies printed decreasing ({energies[0]:g} -> {energies[-1]:g}): the series in increasing order, the raw copy as printed', 'quiet'))
+        table = dataclasses.replace(table, rows=list(reversed(table.rows)))
+        energies.reverse()
     if len(energies) != len(parsed) or any(b <= a for a, b in itertools.pairwise(energies)):
         # parameters of fit formulas (e.g. Janev et al. 2003): stored as a parameter table, used by formulas (parameters_from)
         record = template(paper, name, ', '.join(str(p) for p in table.pages), table.number, None, table.source)
@@ -441,6 +485,13 @@ def write_table(args: argparse.Namespace, paper: StoreEntry, table: Table, outpu
     derived = f'literature/{paper.meta.get("dataset")}/{name}-raw@{sha256(raw_file)[:8]}'
     pdfplumber = require_pdfplumber()
     written: list[tuple[str, int, int, dict]] = []  # (series, column, values, record)
+    shared = spanning_unit(table.header)
+    if shared is not None:  # 'σ(×10−18 cm2)' over all value columns, read into the header of one of them
+        unit, column_with_it = shared
+        text = table.header[column_with_it]
+        label = (re.sub(r'^.*\)\s*', '', text) if ')' in text else text.rsplit(' ', 1)[-1]).strip() or text  # 'σ(×10−18 cm2) Xe+' -> 'Xe+'
+        table = dataclasses.replace(table, header=[*table.header[:column_with_it], label, *table.header[column_with_it + 1 :]])
+        print(styled(f'  unit {unit} of the header over all columns: applied to every column', 'quiet'))
     for column in range(1, len(table.header)):
         rows = [(row[0], row[column]) for row in table.rows if parse_number(row[column]) is not None]
         if len(rows) < 2:
@@ -449,7 +500,7 @@ def write_table(args: argparse.Namespace, paper: StoreEntry, table: Table, outpu
         record = template(paper, series, ', '.join(str(p) for p in table.pages), table.number, None, table.source)
         record['created']['by'] = args.by
         record['columns']['energy']['unit'] = header_unit(table.header[0]) or args.x_unit
-        record['columns']['cross_section']['unit'] = header_unit(table.header[column]) or args.y_unit
+        record['columns']['cross_section']['unit'] = header_unit(table.header[column]) or (shared[0] if shared else args.y_unit)
         record['quantity']['description'] = f'{table.caption} - column "{table.header[column]}"'
         record['accuracy']['extraction'] = 'exact (text layer of the PDF)' if table.source == 'text' else 'OCR: compare every value with the paper'
         record['environment']['pdfplumber'] = pdfplumber.__version__

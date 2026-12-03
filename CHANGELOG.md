@@ -3,6 +3,64 @@
 piclas-db starts with version 0.1.0. The minor version (0.x.0) is incremented with each development step until the tool is
 feature complete, which will be released as version 1.0.0. The version is defined in `pyproject.toml` only.
 
+## 0.87.1
+
+* `atct map --species`: `all` for every species but the electron; a list in one argument (zsh passes an unquoted `$species` as one
+  word) is split at blanks and commas
+
+## 0.87.0
+
+* ATcT IDs: an ID typed with `*` (`atct/630-08-0*0`) was turned into `630-08*0*0` (HTTP 404); now IDs are accepted as typed and
+  stored under the store's name (`630-08-0-0`)
+* `guide` menu, ATcT: a check list of known IDs (symbol, PICLas name, ATcT ID, store: Ar, Ar⁺, C, C⁶⁺, CO, N₂, H₃⁺ as found by
+  `atct map` for SpeciesDatabase.h5), further IDs typed with e
+* commands in the output on a line of their own, in the command color, with a gray comment of what they do
+  (`piclas-db push   # the new files into the private repository`): guide, fetch (files not downloaded automatically: the guide
+  command), the store update warning (`piclas-db store --commit`), store --commit/--check/--remove (`common/style.py: command_line`)
+
+## 0.86.2
+
+* `guide` menu, ATcT: no empty check list (it looked as if the menu hung); the way to the IDs (`atct map`, `atct search`) and a
+  question for them instead; Ctrl+C or Ctrl+D in the menu ends it without a traceback
+
+## 0.86.1
+
+* `guide` menu, NIST ASD check list: columns with a header, `symbol` (Ar⁺, C²⁺, ...), `piclas` (ar, arion1), `NIST` (Ar I, Ar II)
+  and `store`; names entered by hand get the same columns
+
+## 0.86.0
+
+* `guide` menu: a column "download" (automatic or, in gray, by hand); for a source piclas-db downloads itself (NIST ASD, ATcT)
+  a check list follows: the default list (NIST: the 19 atoms and atomic ions of SpeciesDatabase.h5, with their spectra), those
+  already in the store unselected; Space selects, a all/none, e enters further names by hand; the selection as one line below the
+  list; then the command `piclas-db fetch --need ...` (one line, for scripts and CI) and "Download now?"
+* guides.yaml: `automatic` per source (dataset pattern, question, default list); the overview names the automatic download
+
+## 0.85.0
+
+* `rebuild`: the electronic levels of every atom and atomic ion come from NIST ASD, also without a NIST reference in the old file
+  (before: only with the reference or `--levels-from-nist`); bare nuclei (no electrons: HIon1, HeIon2, CIon6) are named as such
+  (no NIST spectrum, one level); molecules are listed as "not in NIST ASD (molecular constants: not implemented yet)"
+
+## 0.84.1
+
+* `extract --table`: a red ✗ when a series' values with their unit are no cross sections (outside 1e-28 to 1e-14 m^2), e.g. 140
+  "cm^2" from a header whose 10^-18 the text layer garbled, with the command to set the unit; the label of a column that carried
+  the shared unit drops the garbled unit text (`u(x IO-'' Xe+` -> `Xe+`)
+
+## 0.84.0
+
+* `extract --table`: a table across the page whose middle is free (Krishnakumar and Srivastava 1988, Table 6: Kr on the left,
+  Xe on the right) is read over the whole width, not as the caption's column of a two-column page (whole width wins when it has
+  as many data rows and more columns); '—' cells (an ion not formed) count as cells, so such rows are data rows
+* energies printed from high to low: the series in increasing order (the raw copy as printed), no longer a "parameter table"
+* a unit printed once over all value columns (`σ(×10−18 cm2)`) applies to every column; before, it went to one column and the
+  others got the default 1e-16 cm^2
+
+## 0.83.3
+
+* `guide nifs/...`: the terms name the page of the NIFS regulations (https://dbshino.nifs.ac.jp/help/help2e.html)
+
 ## 0.83.2
 
 * `guide nifs/...`: the way into the database: "ENTER" under "NIFS Database Entrance" (https://dbshino.nifs.ac.jp/nifsdb/), log

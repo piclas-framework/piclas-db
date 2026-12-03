@@ -69,7 +69,9 @@ def atct_dataset(atct_id: str) -> str:
 
 
 def atct_id_of(dataset: str) -> str:
-    """Inverse of atct_dataset: the last '-' separates the state number"""
+    """Inverse of atct_dataset: the last '-' separates the state number ('630-08-0-0' -> '630-08-0*0'); an ID is kept as it is"""
+    if '*' in dataset:
+        return dataset
     head, _, state = dataset.rpartition('-')
     return f'{head}*{state}'
 

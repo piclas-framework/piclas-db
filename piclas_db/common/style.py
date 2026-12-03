@@ -42,6 +42,11 @@ def styled(text: str, role: str) -> str:
     return paint(text, ROLES[role], use_color())
 
 
+def command_line(command: str, comment: str = '', indent: int = 4) -> str:
+    """A command on a line of its own in the command color, with a shell comment in gray behind it: what running it does"""
+    return ' ' * indent + styled(command, 'command') + (styled(f'   # {comment}', 'quiet') if comment else '')
+
+
 def marked(text: str, role: str) -> str:
     """A line with the mark and color of its role: '✓ 34 rows converted', '! M taken as molecules', '✗ row 15F not converted'"""
     return styled(f'{MARKS[role]} {text}', role)

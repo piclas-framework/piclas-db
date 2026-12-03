@@ -141,9 +141,20 @@ def test_rebuild_missing_and_nothing(tmp_path: pathlib.Path, capsys: pytest.Capt
     with h5py.File(levels, 'w') as h5:
         h5.create_dataset('Ar', data=np.array([[1.0, 0.0], [5.0, 134000.0]]))
     assert main(['rebuild', str(levels), '-o', str(tmp_path / 'l.h5'), '--store', str(tmp_path / 'store'), '--offline']) == 1
-    assert 'Nothing in the file can be rebuilt' in capsys.readouterr().out
-    assert main(['rebuild', str(levels), '-o', str(tmp_path / 'l.h5'), '--store', str(tmp_path / 'store'), '--offline', '--levels-from-nist']) == 1
-    assert 'Ar I' in capsys.readouterr().out
+    assert 'Ar I' in capsys.readouterr().out  # an atom: its levels from NIST ASD, without a NIST reference or option
+    from piclas_db.rebuild import atomic_kind  # noqa: PLC0415
+
+    assert [atomic_kind(name) for name in ('Ar', 'CIon5', 'CIon6', 'HIon1', 'HeIon2', 'N2', 'CO2', 'H2Ion1', 'electron')] == [
+        'atom',
+        'atom',
+        'bare nucleus',
+        'bare nucleus',
+        'bare nucleus',
+        'molecule',
+        'molecule',
+        'molecule',
+        'molecule',
+    ]
     assert main(['rebuild', str(tmp_path / 'missing.h5'), '-o', str(tmp_path / 'm.h5')]) == 1
 
 
@@ -185,3 +196,41 @@ def test_guides_are_text() -> None:
     for name, provider in guides().items():
         for item in [*provider.get('imports', []), *provider.get('not_yet', []), *provider.get('steps', [])]:
             assert isinstance(item, str), (name, item)
+
+
+def test_guide_selection_of_automatic_downloads(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """NIST ASD in the menu: a check list of the default species (those in the store unselected), Space, a, e (by hand), Enter;
+    then the one-line fetch command"""
+    import io  # noqa: PLC0415
+
+    from piclas_db.guide import automatic, guides, select_many, symbol  # noqa: PLC0415
+
+    assert [symbol(name) for name in ('Ar', 'ArIon1', 'CIon2', 'N2Ion1', 'CO2', 'HeIon2', 'electron')] == ['Ar', 'Ar⁺', 'C²⁺', 'N₂⁺', 'CO₂', 'He²⁺', 'e⁻']
+
+    keys = iter(['down', ' ', 'e', 'enter'])  # unselect b, add d by hand
+    chosen = select_many([('a', ('a', 'A'), True), ('b', ('b', 'B'), True), ('c', ('c', 'C'), False)], lambda: next(keys), io.StringIO(), ask=lambda prompt: 'd, a', header=('name', 'what'))
+    assert chosen == ['a', 'd']
+    keys = iter(['a', 'a', 'enter'])  # all, none
+    assert select_many([('a', ('a', 'A'), True), ('b', ('b', 'B'), False)], lambda: next(keys), io.StringIO()) == []
+    keys = iter(['enter'])
+    answers = iter(['n'])  # do not download now
+    store = Store(tmp_path / 'store')
+    assert automatic('nist-asd', guides()['nist-asd'], lambda prompt: next(answers), lambda: next(keys), store) is None
+    out = capsys.readouterr().out
+    assert 'piclas-db fetch --need nist-asd/levels/ar nist-asd/levels/arion1' in out and 'nist-asd/levels/xeion1' in out
+    assert 'symbol' in out and 'piclas' in out and 'NIST' in out and 'Ar⁺' in out and 'Ar II' in out
+
+
+def test_guide_atct_default_ids(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """ATcT: a check list of known IDs (symbol, PICLas name, ATcT ID), a typed ID kept as typed; the fetch command with the IDs as
+    the store names them; atct_id_of takes both forms"""
+    from piclas_db.guide import automatic, guides  # noqa: PLC0415
+    from piclas_db.sources.identify import atct_id_of  # noqa: PLC0415
+
+    assert atct_id_of('630-08-0-0') == '630-08-0*0' and atct_id_of('630-08-0*0') == '630-08-0*0'  # 0.86: '630-08*0*0'
+    keys = iter(['a', 'e', 'enter'])  # none, then one typed
+    answers = iter(['74-82-8*0', 'n'])
+    assert automatic('atct', guides()['atct'], lambda prompt: next(answers), lambda: next(keys), Store(tmp_path / 'store')) is None
+    out = capsys.readouterr().out
+    assert 'ATcT ID' in out and 'Ar⁺' in out and '14791-69-6*0' in out and 'H₃⁺' in out
+    assert 'piclas-db fetch --need atct/74-82-8-0' in out and '# downloads them into the store' in out

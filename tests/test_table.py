@@ -463,3 +463,54 @@ def test_series_report(tmp_path: pathlib.Path) -> None:
     assert 'table4-c2: 103 values, an error column' in report and f'rm {tmp_path}/table4-c2.csv' in report
     assert 'power of ten the text layer garbled' in report and 'no assignment yet' in report
     assert f'piclas-db literature add -n {tmp_path}/table4-c1.extraction.yaml' in report and 'table4-c2.extraction.yaml\n    piclas-db literature add' not in report
+
+
+def test_table_across_the_page_with_empty_cells_and_decreasing_energies(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """In the style of Krishnakumar and Srivastava 1988, Table 6 (invented values): Kr columns on the left half, Xe on the right with
+    the middle of the page free, '—' where an ion is not formed, energies from high to low, one unit over all columns"""
+    plt.rcParams['pdf.fonttype'] = 42
+    path = tmp_path / 'paper.pdf'
+    columns = [40, 85, 125, 165, 210, 330, 375, 420, 465, 515]
+    header = ['Energy', 'Kr+', 'Kr2+', 'Kr (total)', 'Kr3+', 'Xe+', 'Xe2+', 'Xe3+', 'Xe (total)', 'Xe4+']
+    rows = [
+        ('1000', '105.0', '7.50', '113.8', '1.21', '140.0', '16.2', '8.61', '164.8', '3.98'),
+        ('500', '165.6', '11.8', '177.4', '1.32', '211.1', '22.4', '13.2', '246.7', '5.23'),
+        ('35', '319.8', '—', '319.8', '—', '433.3', '0.726', '—', '434.0', '—'),
+        ('20', '106.6', '—', '106.6', '—', '207.4', '—', '—', '207.4', '—'),
+        ('15', '7.6', '—', '7.6', '—', '55.3', '—', '—', '55.3', '—'),
+    ]
+    with PdfPages(path) as pdf:
+        figure = plt.figure(figsize=(8.5, 11))
+        text(figure, 150, 60, 'Table 6. Partial and total ionisation cross sections of Kr and Xe.')
+        text(figure, 280, 78, 'σ(×10−18 cm2)')
+        for x, label in zip(columns, header, strict=True):
+            text(figure, x, 92, label)
+        for line, row in enumerate(rows):
+            for x, value in zip(columns, row, strict=True):
+                text(figure, x, 108 + 12 * line, value)
+        for line in range(10):
+            text(figure, 40, 220 + 12 * line, 'Running text of the paper below the table, in one column across the whole width of the page.')
+        pdf.savefig(figure)
+    plt.close('all')
+    table = extract_table(str(path), [1], '6')
+    assert len(table.header) == 10 and len(table.rows) == 5  # both halves, the rows with '—' too
+    store = tmp_path / 'store'
+    monkeypatch.setenv('PICLAS_DB_STORE', str(store))
+    assert main(['import', str(path), '--literature', 'krishnakumar-1988', '--doi', '10.1088/0953-4075/21/6/014', '--no-lookup']) == 0
+    assert main(['extract', 'krishnakumar-1988', '--page', '1', '--table', '6', '-o', str(tmp_path / 'out'), '--color', 'never']) == 0
+    out = capsys.readouterr().out
+    assert 'energies printed decreasing (1000 -> 15)' in out and 'unit 1e-18 cm^2 of the header over all columns' in out
+    xe = (tmp_path / 'out' / 'table6-c5.csv').read_text()
+    assert xe.splitlines()[2] == '15.0,55.3' and xe.splitlines()[-1] == '1000.0,140.0'  # increasing energies
+    record = yaml.safe_load((tmp_path / 'out' / 'table6-c5.extraction.yaml').read_text())
+    assert record['columns']['cross_section']['unit'] == '1e-18 cm^2' and record['quantity']['description'].endswith('column "Xe+"')
+
+
+def test_implausible_area(tmp_path: pathlib.Path) -> None:
+    """140 'cm^2' (the header lost its 10^-18) is no cross section; 140 '1e-18 cm^2' is"""
+    from piclas_db.commands.extract import implausible_area  # noqa: PLC0415
+
+    series = tmp_path / 'c6.csv'
+    series.write_text('# table 6, column 6\nenergy,cross_section\n15.0,55.3\n1000.0,140.0\n')
+    assert 'no cross sections' in str(implausible_area(series, 'cm^2'))
+    assert implausible_area(series, '1e-18 cm^2') is None

@@ -46,7 +46,11 @@ def run(args: argparse.Namespace) -> int:
         return 1
     if not requirements:  # no arguments: a menu in a terminal, the list of guided sources otherwise
         if sys.stdin.isatty() and sys.stdout.isatty():
-            chosen = menu()
+            try:
+                chosen = menu()
+            except (KeyboardInterrupt, EOFError):  # Ctrl+C or Ctrl+D in the menu: no traceback
+                print('\ncancelled')
+                return 130
             if chosen is None:
                 return 0
             requirements = [chosen]
@@ -57,5 +61,9 @@ def run(args: argparse.Namespace) -> int:
         print('\n'.join(guide(requirement)))
         print()
     if any(requirement.provider == 'lxcat' for requirement in requirements):
-        print('Then check and import the downloads: piclas-db import --source-dir ~/Downloads/lxcat -n, then without -n')
+        from piclas_db.common.style import command_line  # noqa: PLC0415
+
+        print('Then check and import the downloads:')
+        print(command_line('piclas-db import --source-dir ~/Downloads/lxcat -n', 'checks them: database, species, date, pictures', indent=2))
+        print(command_line('piclas-db import --source-dir ~/Downloads/lxcat', 'stores them', indent=2))
     return 0

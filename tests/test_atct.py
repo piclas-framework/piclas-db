@@ -230,6 +230,10 @@ def test_atct_map(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsy
     assert set(load_species(out)) == {'Tx', 'TxIon1'}
     assert main(['atct', 'map', str(tmp_path / 'old.h5')]) == 2  # not everything matched
     assert main(['atct', 'map', str(tmp_path / 'old.h5'), '--species', 'Nope']) == 1
+    capsys.readouterr()
+    assert main(['atct', 'map', str(tmp_path / 'old.h5'), '--species', 'Tx TxIon1']) == 0  # one argument, as zsh passes $species
+    assert '2 match' in capsys.readouterr().out
+    assert main(['atct', 'map', str(tmp_path / 'old.h5'), '--species', 'all']) == 2  # every species but the electron
 
 
 def chosen_id(mapping: object) -> str | None:

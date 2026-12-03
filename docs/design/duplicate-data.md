@@ -31,3 +31,10 @@ the check before storing), `piclas_db/commands/store.py` (`--check`, `--remove`)
 | NIST ASD levels | a spectrum | the same spectrum with identical levels → nothing new; other levels → stored and reported (NIST updates) |
 | Custom data | the file | sha256 only (no structure to compare) |
 | CI | the store | `piclas-db store --check` as a job of the scheduled pipeline in piclas-db-store, so a redundant import by a colleague shows up |
+
+## Related open item: command hints
+
+Every command the output suggests goes on a line of its own, in the command color, with a comment of what it does
+(`common/style.py: command_line`). Done for guide, fetch, store and the store update warning (0.87.0); the other commands
+(extract, literature, import, rebuild, check, export, migrate, reservoir, config) still have hints inside sentences: converted
+whenever such a command is changed, and in one sweep before 1.0.0.

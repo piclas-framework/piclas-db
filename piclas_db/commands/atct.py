@@ -14,6 +14,7 @@
 # Standard libraries
 # ----------------------------------------------------------------------------------------------------------------------------------
 import argparse
+import re
 import pathlib
 import time
 
@@ -43,7 +44,10 @@ def map_ids(args: argparse.Namespace) -> int:
     except DatabaseReadError as e:
         print(f'ERROR: {e}')
         return 1
-    names = args.species or atct_map.atct_species(database)
+    names = [name for text in args.species or [] for name in re.split(r'[\s,]+', text) if name]  # one quoted list too (zsh: $species)
+    if names == ['all']:  # every species but the electron (no heat of formation)
+        names = [name for name in database.species if name != 'electron']
+    names = names or atct_map.atct_species(database)
     unknown = [name for name in names if name not in database.species]
     if unknown or not names:
         print(f'ERROR: not in {args.arguments[0]}: {", ".join(unknown)}' if unknown else f'ERROR: no species of {args.arguments[0]} credits ATcT (use --species)')

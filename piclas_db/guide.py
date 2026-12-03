@@ -16,10 +16,13 @@
 # Standard libraries
 # ----------------------------------------------------------------------------------------------------------------------------------
 import datetime
+import itertools
+from dataclasses import dataclass
 import importlib.resources
 import re
+import string
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from functools import cache
 
 # ----------------------------------------------------------------------------------------------------------------------------------
@@ -141,6 +144,8 @@ def overview() -> list[str]:
     for key, provider in guides().items():
         example = (provider.get('dataset') or {}).get('example', 'NAME')
         lines += ['', styled(f'{key:<11}', 'heading') + f' {title(provider)}' + styled(f'   e.g. piclas-db guide {key}/{example}', 'command')]
+        if provider.get('automatic'):
+            lines.append(f'  {styled("✓", "ok")} automatic download: piclas-db fetch --need {key}/{provider["automatic"]["dataset"].format(item="<name>")} (the menu offers a selection list)')
         lines += capabilities(provider)
     return lines
 
@@ -162,7 +167,7 @@ def read_key() -> str:
     return {'\x1b[A': 'up', '\x1b[B': 'down', '\n': 'enter', '\r': 'enter', 'q': 'quit', 'k': 'up', 'j': 'down'}.get(key, key)
 
 
-def choose(options: list[tuple[str, ...]], read: Callable[[], str] = read_key, out: Any = None, header: Optional[tuple[str, ...]] = None) -> Optional[str]:
+def choose(options: Sequence[tuple[str, ...]], read: Callable[[], str] = read_key, out: Any = None, header: Optional[tuple[str, ...]] = None, quiet_column: Optional[tuple[int, str]] = None) -> Optional[str]:
     """A selection list in the terminal: arrows (or j/k) move, Enter selects, q quits; options are (key, column, ...): the columns
     are shown aligned (with a header line), the key is returned (or None)"""
     from piclas_db.common.style import styled  # noqa: PLC0415
@@ -172,15 +177,19 @@ def choose(options: list[tuple[str, ...]], read: Callable[[], str] = read_key, o
     rows = [*([header] if header else []), *(option[1:] for option in options)]
     widths = [max(len(row[column]) for row in rows) for column in range(len(rows[0]))]
 
-    def columns(row: tuple[str, ...]) -> str:
-        return '   '.join(f'{cell:<{width}}' for cell, width in zip(row, widths, strict=True)).rstrip()
+    def columns(row: tuple[str, ...], selected: bool = False) -> str:
+        cells = [f'{cell:<{width}}' for cell, width in zip(row, widths, strict=True)]
+        if quiet_column and not selected and row[quiet_column[0] - 1] == quiet_column[1]:  # e.g. 'by hand' in gray
+            cells[quiet_column[0] - 1] = styled(cells[quiet_column[0] - 1], 'quiet')
+        return '   '.join(cells).rstrip()
 
     def draw(first: bool) -> None:
         if not first:
             out.write(f'\x1b[{len(options)}A')  # back to the first option
         for number, option in enumerate(options):
-            line = f'{"❯" if number == index else " "} {columns(option[1:])}'
-            out.write('\r\x1b[K' + (styled(line, 'command') if number == index else line) + '\n')
+            selected = number == index
+            line = f'{"❯" if selected else " "} {columns(option[1:], selected)}'
+            out.write('\r\x1b[K' + (styled(line, 'command') if selected else line) + '\n')
         out.flush()
 
     if header:
@@ -199,22 +208,179 @@ def choose(options: list[tuple[str, ...]], read: Callable[[], str] = read_key, o
         draw(False)
 
 
-def menu(ask: Callable[[str], str] = input, read: Callable[[], str] = read_key) -> Optional[Requirement]:
+def menu(ask: Callable[[str], str] = input, read: Callable[[], str] = read_key, store: Optional[Any] = None) -> Optional[Requirement]:
     """piclas-db guide without arguments in a terminal: choose the provider, see what it offers, give the dataset"""
-    from piclas_db.common.style import styled  # noqa: PLC0415
+    from piclas_db.common.style import command_line, styled  # noqa: PLC0415
 
     providers = guides()
     print(styled('Which source? (arrows or j/k, Enter, q to quit)', 'heading'))
-    key = choose([(name, provider['name'], provider.get('url') or '–', provider.get('description', '')) for name, provider in providers.items()], read, header=('name', 'url', 'description'))
+    rows = [(str(name), str(provider['name']), str(provider.get('url') or '–'), 'automatic' if provider.get('automatic') else 'by hand', str(provider.get('description', ''))) for name, provider in providers.items()]
+    key = choose(rows, read, header=('name', 'url', 'download', 'description'), quiet_column=(3, 'by hand'))
     if key is None:
         return None
     provider = providers[key]
     print('\n'.join([styled(title(provider), 'heading'), *capabilities(provider)]))
-    print(styled(f'(next time directly: piclas-db guide {key}/<dataset>)', 'quiet'))
+    if provider.get('automatic'):
+        return automatic(key, provider, ask, read, store)
+    print(command_line(f'piclas-db guide {key}/<dataset>', 'next time: this guide directly', indent=0))
     dataset = provider.get('dataset') or {}
     answer = ask(f'{dataset.get("ask", "dataset")} [{dataset.get("example", "")}]: ').strip() or str(dataset.get('example', ''))
     print()
     return Requirement.parse(f'{key}/{answer}')
+
+
+@dataclass
+class Choice:
+    """An entry of a check list: its name (returned) and the cells shown"""
+
+    name: str
+    cells: tuple[str, ...]
+    chosen: bool
+
+
+def select_many(
+    items: list[tuple[str, tuple[str, ...], bool]],
+    read: Callable[[], str] = read_key,
+    out: Any = None,
+    ask: Callable[[str], str] = input,
+    question: str = 'names',
+    header: Optional[tuple[str, ...]] = None,
+    describe: Optional[Callable[[str], tuple[str, ...]]] = None,
+) -> Optional[list[str]]:
+    """A check list in the terminal: items are (name, cells, preselected), the cells in aligned columns under the header. Arrows (or
+    j/k) move, Space toggles, a: all or none, e: enter further names by hand (their cells from describe), Enter confirms, q quits.
+    Returns the selected names in list order (None: quit)"""
+    from piclas_db.common.style import styled  # noqa: PLC0415
+
+    out = out or sys.stdout
+    entries = list(itertools.starmap(Choice, items))
+    describe = describe or (lambda name: (name, '(entered by hand)'))
+    index = 0
+    drawn = 0
+
+    def draw() -> None:
+        nonlocal drawn
+        if drawn:
+            out.write(f'\x1b[{drawn}A')
+        rows = [*([header] if header else []), *(entry.cells for entry in entries)]
+        widths = [max(len(row[column]) if column < len(row) else 0 for row in rows) for column in range(max(len(row) for row in rows))] if rows else []
+
+        def columns(cells: tuple[str, ...]) -> str:
+            return '   '.join(f'{cell:<{width}}' for cell, width in zip(cells, widths, strict=False)).rstrip()
+
+        lines = 0
+        if header:
+            out.write('\r\x1b[K' + styled(f'      {columns(header)}', 'quiet') + '\n')
+            lines += 1
+        for number, entry in enumerate(entries):
+            line = f'{"❯" if number == index else " "} [{"x" if entry.chosen else " "}] {columns(entry.cells)}'
+            out.write('\r\x1b[K' + (styled(line, 'command') if number == index else (line if entry.chosen else styled(line, 'quiet'))) + '\n')
+        out.write('\r\x1b[K' + styled(f'  {sum(entry.chosen for entry in entries)} selected: ' + ' '.join(entry.name for entry in entries if entry.chosen), 'value') + '\n')
+        out.flush()
+        drawn = lines + len(entries) + 1
+
+    out.write(styled('  arrows or j/k: move, Space: select, a: all/none, e: enter by hand, Enter: done, q: quit', 'quiet') + '\n')
+    draw()
+    while True:
+        key = read()
+        if key == 'up' and entries:
+            index = (index - 1) % len(entries)
+        elif key == 'down' and entries:
+            index = (index + 1) % len(entries)
+        elif key == ' ' and entries:
+            entries[index].chosen = not entries[index].chosen
+        elif key == 'a':
+            everything = not all(entry.chosen for entry in entries)
+            for entry in entries:
+                entry.chosen = everything
+        elif key == 'e':
+            typed = ask(f'  {question}: ')
+            drawn += 1  # the question line
+            known = {entry.name: entry for entry in entries}
+            for name in re.split(r'[\s,]+', typed.strip()):
+                name = name if '*' in name else name.lower()  # noqa: PLW2901  (ATcT IDs as typed, species names in lower case)
+                if name and name not in known:
+                    known[name] = Choice(name, describe(name), True)
+                    entries.append(known[name])
+                elif name:
+                    known[name].chosen = True
+        elif key == 'enter':
+            return [entry.name for entry in entries if entry.chosen]
+        elif key in ('quit', '\x1b', '\x03'):
+            return None
+        draw()
+
+
+SUPERSCRIPTS = str.maketrans(string.digits + '+-', '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻')
+SUBSCRIPTS = str.maketrans(string.digits, '₀₁₂₃₄₅₆₇₈₉')
+
+
+def symbol(species: str) -> str:
+    """Chemical symbol of a PICLas species: 'ArIon1' -> 'Ar⁺', 'CIon2' -> 'C²⁺', 'N2Ion1' -> 'N₂⁺', 'electron' -> 'e⁻'"""
+    if species.lower() == 'electron':
+        return 'e⁻'
+    match = re.fullmatch(r'(.+?)(?:Ion(\d+))?', species)
+    if not match:
+        return species
+    body = re.sub(r'(?<=[A-Za-z])(\d+)', lambda digits: digits.group(1).translate(SUBSCRIPTS), match.group(1))
+    charge = int(match.group(2) or 0)
+    return body + (f'{charge if charge > 1 else ""}+'.translate(SUPERSCRIPTS) if charge else '')
+
+
+def automatic(key: str, provider: dict, ask: Callable[[str], str], read: Callable[[], str], store: Optional[Any]) -> Optional[Requirement]:
+    """A source piclas-db downloads itself: a selection list of datasets (the defaults; those already in the store unselected), then
+    the one-line command, run now if wanted. Returns None (nothing left to guide)"""
+    from piclas_db.common.style import command_line, styled  # noqa: PLC0415
+    from piclas_db.sources.identify import atct_dataset  # noqa: PLC0415
+
+    settings = provider['automatic']
+    stored = in_store(store, key)
+    defaults = settings.get('defaults') or {}
+    values = dict(defaults) if isinstance(defaults, dict) else {name: name for name in defaults}  # name -> value (NIST: the same)
+
+    def dataset(value: str) -> str:
+        return atct_dataset(value) if key == 'atct' else str(settings['dataset']).format(item=value)  # ATcT: '630-08-0*0' -> '630-08-0-0'
+
+    def describe(name: str) -> tuple[str, ...]:
+        value = values.get(name, name)
+        status = 'in the store' if dataset(value) in stored else ''
+        if key == 'nist-asd':
+            species = re.sub(r'ion(\d+)$', r'Ion\1', name.capitalize())
+            return (symbol(species), name, spectrum(species), status)
+        if key == 'atct':
+            species = re.sub(r'ion(\d+)$', r'Ion\1', MOLECULES.get(name, name.capitalize()))
+            return (symbol(species) if name in values else '', name if name in values else '', value, status)
+        return (name, status)
+
+    header = {'nist-asd': ('symbol', 'piclas', 'NIST', 'store'), 'atct': ('symbol', 'piclas', 'ATcT ID', 'store')}.get(key, (key, 'store'))
+    for line in str(settings.get('empty', '')).strip().splitlines():
+        print(styled(f'  {line}', 'quiet'))
+    items = [(name, describe(name), dataset(value) not in stored) for name, value in values.items()]
+    print(styled(f'Select what to download ({len(items)} in the default list, the ones not in the store are selected):', 'heading'))
+    chosen = select_many(items, read, ask=ask, question=str(settings.get('ask', 'names')), header=header, describe=describe)
+    if not chosen:
+        print('Nothing selected.')
+        return None
+    requirements = [f'{key}/{dataset(values.get(name, name))}' for name in chosen]
+    print()
+    print(command_line('piclas-db fetch --need ' + ' '.join(requirements), 'downloads them into the store (also for scripts and the CI of the private store)', indent=0))
+    if ask('Download now? [Y/n] ').strip().lower() in ('', 'y', 'yes', 'j', 'ja'):
+        from piclas_db.piclas_db import main  # noqa: PLC0415
+
+        main(['fetch', '--need', *requirements])
+        print(command_line('piclas-db push', 'the new files into the private repository', indent=0))
+    return None
+
+
+def in_store(store: Optional[Any], provider: str) -> set[str]:
+    """Datasets of a provider that are in the store (empty without a store)"""
+    try:
+        from piclas_db.store import Store  # noqa: PLC0415
+
+        entries = (store or Store(None)).entries()
+    except Exception:  # noqa: BLE001  (no store yet: nothing is in it)
+        return set()
+    return {str(entry.meta.get('dataset')) for entry in entries if entry.meta.get('provider') == provider}
 
 
 def fill(text: str, values: dict[str, str], mark: Callable[[str], str] = lambda value: value) -> str:

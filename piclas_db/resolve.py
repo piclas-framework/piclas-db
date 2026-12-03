@@ -55,6 +55,8 @@ class Requirement:
         provider, _, dataset = name.strip('/').partition('/')
         if not provider or not dataset:
             raise ValueError(f'expected <provider>/<dataset>[@sha256], got {text!r}')
+        if provider == 'atct' and '*' in dataset:  # an ATcT ID as typed ('630-08-0*0'): the store's name of it ('630-08-0-0')
+            dataset = dataset.replace('*', '-')
         return cls(provider=provider, dataset=dataset, sha256=checksum or None)
 
     def __str__(self) -> str:
@@ -104,7 +106,11 @@ def resolve(store: Store, requirements: list[Requirement], update: bool = True) 
             changed = git.changes(store.root)
             print(f'  WARNING: store not updated from the private repository ({str(e).splitlines()[0]})')
             if changed:
-                print(f'           {len(changed)} uncommitted change(s) in {store.root}: piclas-db store shows them')
+                from piclas_db.common.style import command_line  # noqa: PLC0415
+
+                print(f'           {len(changed)} uncommitted change(s) in {store.root}')
+                print(command_line('piclas-db store', 'shows them', indent=11))
+                print(command_line('piclas-db store --commit', 'commits store files and your notes (notes/), then the update works', indent=11))
     for resolution in resolutions:
         if resolution.entry is None and update and resolution.requirement.provider in AUTOMATIC:
             resolution.entry = AUTOMATIC[resolution.requirement.provider](store, resolution.requirement)
