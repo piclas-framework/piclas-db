@@ -52,7 +52,7 @@ def old_database(path: pathlib.Path) -> None:
     ions = CollisionPair(name='H2-H2Ion1')
     ions.cross_sections += [
         CrossSection(kind=XSecKind.REACTION, group='REACTION', key='H2Ion1-H2', data=np.column_stack([lab, 4.0 / np.sqrt(lab) * 1.0e-20])),  # over E_lab
-        CrossSection(kind=XSecKind.REACTION, group='REACTION', key='H-H2-HIon1', data=np.array([[16.0, 0.03e-20], [20.0, 0.28e-20], [50.0, 0.91e-20], [100.0, 0.90e-20]])),
+        CrossSection(kind=XSecKind.REACTION, group='REACTION', key='H-H2-HIon1', data=np.array([[14.0, 0.0], [16.0, 0.03e-20], [20.0, 0.28e-20], [50.0, 0.91e-20], [100.0, 0.90e-20], [200.0, 0.0]])),  # zeros set by hand
         CrossSection(kind=XSecKind.ELASTIC, key='ELASTIC', data=np.array([[1.0, 5.0e-19], [2.0, 4.0e-19], [3.0, 3.0e-19]])),
     ]
     database.collision_pairs = {'Ar-electron': electron, 'H2-H2Ion1': ions}
@@ -92,15 +92,19 @@ def test_explain(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys
     assert ionization.status == 'partial' and ionization.unexplained == [(1.0e4, 1.0e-21), (1.0e5, 2.0e-22)]  # extended beyond the source
     cx = results['/Cross-Sections/H2-H2Ion1/REACTION/H2Ion1-H2']
     assert cx.status == 'complete' and cx.parts[0].candidate.note == 'over the laboratory energy'
-    assert results['/Cross-Sections/H2-H2Ion1/REACTION/H-H2-HIon1'].status == 'complete'
+    padded = results['/Cross-Sections/H2-H2Ion1/REACTION/H-H2-HIon1']
+    assert padded.status == 'complete' and padded.added_zeros == [14.0, 200.0] and padded.zero_at == pytest.approx(14.0)  # barriers in no source
     assert results['/Cross-Sections/H2-H2Ion1/ELASTIC'].status == 'unknown'
-    assert ionization.zero_at == pytest.approx(15.7)  # sigma = 0 at the threshold is reported separately
+    assert ionization.zero_at is None and not ionization.added_zeros  # the source has sigma = 0 at 15.7 eV itself
+    assert ionization.parts[0].low == pytest.approx(15.7) and ionization.parts[0].points == 2
 
     capsys.readouterr()
     report, draft = tmp_path / 'report.md', tmp_path / 'draft.yaml'
     assert main(['rebuild', str(old), '--explain', '--report', str(report), '--recipe-out', str(draft)]) == 0
     out = capsys.readouterr().out
-    assert '5 cross-sections: 3 complete, 0 combined, 1 partial, 1 without source in the store; 1 over the laboratory energy' in out
+    assert '5 cross-sections: 3 complete, 0 combined, 1 partial, 1 without source in the store; 1 over the laboratory energy; 1 with σ = 0 added in no source' in out
+    assert 'σ = 0 added: 14, 200 eV' in out
+    assert 'H2-H2Ion1/REACTION/H-H2-HIon1: sigma = 0 added at 200 eV (in no source): not rebuilt' in draft.read_text()
     assert '! over the laboratory energy' in out
     assert '| `/Cross-Sections/H2-H2Ion1/REACTION/H2Ion1-H2` | complete |' in report.read_text()
     recipe = load_recipe(draft)  # the draft is a valid recipe

@@ -87,7 +87,7 @@ def test_explain_reactions() -> None:
     checks = {name: [(c.model, c.status, c.details) for c in result.checks] for name, result in results.items()}
     assert checks['Tx2+M_Tx+M+Tx#1'] == [('Set_Test2008', 'match', []), ('Other_Unknown2000', 'no table', [])]
     assert checks['Tx2+A_Tx+A+Tx#1'][0][1:] == ('missing', ['TxIon1, Zz: not in the table'])  # rows only for Tx, Qq, molecules, e-
-    assert checks['Tx2+Qq_TxQq+Tx#1'][0][1:] == ('differs', ['T_d 38370 vs. 38000 (row 2)'])
+    assert checks['Tx2+Qq_TxQq+Tx#1'][0][1:] == ('differs', ['T_d: h5 38370, table 38000 [table = test-2008/rates row 2]'])
     assert checks['Tx2+electron_Tx+Tx+electron#1'][0][1] == 'match'
     assert results['Tx2+M_Tx+M+Tx#1'].found_in == ['literature/test-2008/rates row 1 (molecules)']
     assert 'reactions in no table' in rates.summary(list(results.values()))

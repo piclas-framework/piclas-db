@@ -3,6 +3,42 @@
 piclas-db starts with version 0.1.0. The minor version (0.x.0) is incremented with each development step until the tool is
 feature complete, which will be released as version 1.0.0. The version is defined in `pyproject.toml` only.
 
+## 0.82.1
+
+* `literature list`: the paper key and extraction names are never cut or wrapped (grep, copy); on a narrow terminal the
+  citation, then the DOI are left out (with a note) instead of squeezing all columns; `literature list KEY` also takes the start
+  of a key (`park-199`: all Park papers of the 1990s)
+
+## 0.82.0
+
+* `rebuild --explain`: zeros are a category of their own. A point with σ = 0 that the source has at the same energy counts for
+  the source (also its threshold point); a σ = 0 point that no source has is a zero set by hand (a barrier PICLas should set
+  itself): listed in yellow as `σ = 0 added: 7, 11 eV` and no longer as "not explained", so the status follows the points with
+  σ > 0 only (the example with zeros at 7 and 11 eV around a two-point source: complete, 2 zeros added). Summary: "N with σ = 0
+  added in no source"; report and recipe draft name them (a zero before the first point stays the recipe's `zero_at`, others are
+  noted as not rebuilt)
+
+## 0.81.3
+
+* `rebuild --explain`: section lines across the terminal: `══ /Cross-Sections ═══`, `══ /Reactions ═══` for the groups of the
+  file, `── Ar-electron ───` for each collision pair; reactions: rows fitted to the terminal width like the cross-sections (long
+  lists of chemistry models continue at the same column)
+
+## 0.81.2
+
+* `rebuild --explain`: in the groups of the file: `/Cross-Sections` (collision pair, dataset group ELECTRONIC, VIBRATION,
+  REACTION, ...) and `/Reactions`; each dataset on one line with its sources as far as the terminal is wide, the rest on the next
+  line at the same column (wrapped at blanks); on a narrow terminal (less than 70 columns left for the sources) the sources go
+  below the dataset, further left
+
+## 0.81.1
+
+* `rebuild --explain`, reactions: every difference names the side of each value, `C: h5 2e+21, table 1e+21 (×2)`, and the table
+  and row (`[table = farbar-2008/table2-rates-air row 9]`), with a legend line (h5 = the database explained, table = the rate table
+  in the store); compact: the chemistry models with the same outcome on one line, the first on the line of the reaction (most
+  reactions: one line), differs first and "no table" last; `same values in` only when not every model matches
+* cross-sections: σ = 0 at the threshold on the dataset's line; no "not explained" line for unknown datasets (all points)
+
 ## 0.81.0
 
 * `rebuild --explain`: new terminal layout with colors: grouped by collision pair, one row per dataset with ✓/!/✗ and its status

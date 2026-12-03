@@ -79,12 +79,12 @@ REVIEW = {'approved': ('✓ approved', 'green'), 'pending': ('! pending', 'yello
 
 def literature_table(store: Store, keys: list[str]) -> list[str]:
     """literature list: one bordered table, a line per paper (key, DOI, citation) followed by its extractions (page, table, kind,
-    rows, method, review status in color); a summary line below. With keys: only those papers."""
+    rows, method, review status in color); a summary line below. With keys: only those papers (a key or its start: park-199 lists all Park papers of the 1990s)."""
     from piclas_db.common.style import styled  # noqa: PLC0415
     from piclas_db.common.table import Row, render, use_color  # noqa: PLC0415
 
     known = papers(store)
-    missing = [key for key in keys if key not in known]
+    missing = [key for key in keys if not any(name.startswith(key) for name in known)]  # a key or its start: park-199
     if missing:
         raise LiteratureError(f'not in the store: {", ".join(missing)} (piclas-db literature list shows all papers)')
     stored = sorted(extractions(store), key=lambda e: str(e.meta.get('dataset')))
@@ -92,7 +92,7 @@ def literature_table(store: Store, keys: list[str]) -> list[str]:
     counts = {'approved': 0, 'pending': 0, 'rejected': 0}
     shown = 0
     for name, paper in sorted(known.items()):
-        if keys and name not in keys:
+        if keys and not any(name.startswith(key) for key in keys):
             continue
         shown += 1
         kind = 'book scan' if paper.path.suffix.lower() in ('.djvu', '.djv') else 'paper'
@@ -122,14 +122,25 @@ def literature_table(store: Store, keys: list[str]) -> list[str]:
                 )
             )
     header = ['Paper / extraction', 'Page', 'Table', 'Kind', 'Rows', 'Method', 'Review', 'DOI', 'Citation']
-    # one line per entry: the citation is cut to the width the terminal leaves (the whole one: piclas-db store, or the record)
+    # one line per entry: the citation gives way first (cut with …), then DOI and citation are left out on a narrow terminal, so that
+    # the other columns, the key above all (grep, copy), keep their width; the whole citation: piclas-db store, or the record
     width = shutil.get_terminal_size((160, 24)).columns
-    others = sum(max([len(header[index]), *(len(row.cells[index]) for row in rows)]) for index in range(len(header) - 1))
-    room = max(width - others - 3 * len(header) - 1, 12)  # the citation gives way first (cut with …), the other columns keep their width
-    for row in rows:
-        if len(row.cells[-1]) > room:
-            row.cells[-1] = row.cells[-1][: room - 1] + '…'
-    lines = render(header, rows, shrinkable=[8, 3, 0], align_right=(4,), color=use_color())
+    natural = [max([len(header[index]), *(len(row.cells[index]) for row in rows)]) for index in range(len(header))]
+    shown_columns = len(header)
+    if width < sum(natural[:8]) + 3 * 9 + 1 + 12:  # no room for the whole DOI and a citation of at least 12 characters
+        shown_columns = 7 if width < sum(natural[:8]) + 3 * 8 + 1 else 8
+        header = header[:shown_columns]
+        for row in rows:
+            row.cells = row.cells[:shown_columns]
+            row.colors = row.colors[:shown_columns] if row.colors else row.colors
+    if shown_columns == len(natural):
+        room = max(width - sum(natural[:-1]) - 3 * len(header) - 1, 12)
+        for row in rows:
+            if len(row.cells[-1]) > room:
+                row.cells[-1] = row.cells[-1][: room - 1] + '…'
+    lines = render(header, rows, shrinkable=[index for index in (8, 7, 3) if index < shown_columns], align_right=(4,), color=use_color())
+    if shown_columns < len(natural):
+        lines.append(styled(f'(terminal too narrow for {"DOI and citation" if shown_columns == 7 else "the citation"}: a wider window, or piclas-db store)', 'quiet'))
     total = sum(counts.values())
     summary = f'{shown} paper(s), {total} extraction(s): ' + ', '.join(styled(f'{counts[status]} {REVIEW[status][0][2:]}', role) for status, role in (('approved', 'ok'), ('pending', 'check'), ('rejected', 'error')))
     wanted_count = len(wanted.load(store))

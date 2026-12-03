@@ -25,6 +25,8 @@
 
 Colors only on a terminal, not with NO_COLOR; --color always/never or FORCE_COLOR decide otherwise (common/table.py)."""
 
+from collections.abc import Callable
+
 # ----------------------------------------------------------------------------------------------------------------------------------
 # Local imports
 # ----------------------------------------------------------------------------------------------------------------------------------
@@ -43,3 +45,42 @@ def styled(text: str, role: str) -> str:
 def marked(text: str, role: str) -> str:
     """A line with the mark and color of its role: '✓ 34 rows converted', '! M taken as molecules', '✗ row 15F not converted'"""
     return styled(f'{MARKS[role]} {text}', role)
+
+
+def rule(title: str, width: int, heavy: bool = False, indent: int = 0) -> str:
+    """A section line across the terminal with its title: '══ /Cross-Sections ═════' (heavy: a group of the file),
+    '── Ar-electron ──────' (light: a part of it)"""
+    char = '═' if heavy else '─'
+    left = ' ' * indent + char * 2 + ' '
+    rest = max(width - len(left) - len(title) - 1, 3)
+    return styled(left, 'quiet') + styled(title, 'heading') + styled(' ' + char * rest, 'quiet')
+
+
+def fit(head: str, segments: list[tuple[str, str]], indent: int, width: int, paint: Callable[[str, str], str], narrow: int = 70) -> list[str]:
+    """A dataset row on as few lines as the terminal allows: the head (already colored, `indent` visible characters wide), then
+    the segments (text, role) on the same line as long as they fit, otherwise on the next line at the same column; a segment longer
+    than a line is wrapped at its blanks"""
+    import textwrap  # noqa: PLC0415
+
+    if width - indent < narrow:  # a narrow terminal: the segments below the row, further left
+        lines, indent = [head, ''], 8
+        lines[-1] = ' ' * indent
+    else:
+        lines = [head + '   ']  # the head is `indent - 3` characters wide
+    used = indent
+    room = max(width - indent, 40)
+    for text, role in segments:
+        if used > indent and used + 3 + len(text) > width:
+            lines.append(' ' * indent)
+            used = indent
+        if not segments:
+            break
+        pieces = textwrap.wrap(text, room - 2, subsequent_indent='  ', break_on_hyphens=False) or ['']
+        for index, piece in enumerate(pieces):
+            if index:
+                lines.append(' ' * indent)
+                used = indent
+            separator = '   ' if used > indent else ''
+            lines[-1] += separator + paint(piece, role)
+            used += len(separator) + len(piece)
+    return [line.rstrip() for line in lines if line.strip()]

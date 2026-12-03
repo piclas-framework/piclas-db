@@ -16,6 +16,7 @@
 import argparse
 import copy
 import pathlib
+import shutil
 from collections import Counter
 
 # ----------------------------------------------------------------------------------------------------------------------------------
@@ -36,7 +37,7 @@ from piclas_db.readers import DatabaseReadError, read_database
 from piclas_db.rebuild import Derivation, derive, recipe_yaml
 from piclas_db.recipe import RecipeError, parse_recipe
 from piclas_db.resolve import Origin, resolve
-from piclas_db.common.style import styled
+from piclas_db.common.style import rule, styled
 from piclas_db.store import Store
 from piclas_db.writer import write_database
 # ==================================================================================================================================
@@ -84,8 +85,9 @@ def explain_reactions(database: Database, store: Store) -> list:
             print(f'{len(database.reactions)} reactions: no rate tables in the store (literature template --rates)')
         return []
     results = rates.explain_reactions(database, tables)
-    print(f'{len(database.reactions)} reactions compared with {len(tables)} rate tables')
-    print('\n'.join(rates.terminal(results)))
+    print(rule('/Reactions', min(shutil.get_terminal_size((200, 24)).columns, 200), heavy=True))
+    print(styled(f'{len(database.reactions)} reactions compared with {len(tables)} rate tables', 'heading'))
+    print('\n'.join(rates.terminal(results, pathlib.Path(str(database.path)).name)))
     print(styled(rates.summary(results), 'heading'))
     return results
 

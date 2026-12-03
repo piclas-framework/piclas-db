@@ -93,8 +93,9 @@ class Explanation:
     xsec: CrossSection
     status: str  # complete, combined, partial, unknown
     parts: list[Part] = field(default_factory=list)
-    zero_at: Optional[float] = None
-    unexplained: list[tuple[float, float]] = field(default_factory=list)
+    zero_at: Optional[float] = None  # sigma = 0 at the threshold, before the first point of the source (the recipe's zero_at)
+    unexplained: list[tuple[float, float]] = field(default_factory=list)  # points with sigma > 0 without source
+    added_zeros: list[float] = field(default_factory=list)  # energies of sigma = 0 points that no source has (barriers set by hand)
 
 
 # ----------------------------------------------------------------------------------------------------------------------------------
@@ -184,6 +185,13 @@ def explain_dataset(path: str, pair: str, xsec: CrossSection, pool: list[Candida
             origin[index] = candidate
         remaining &= ~new
         useful = [item for item in useful if item[0] is not candidate]
+    used = list({id(candidate): candidate for candidate in origin if candidate is not None}.values())
+    for index, (energy, sigma) in enumerate(zip(energies, sigmas, strict=True)):
+        if origin[index] is None and not sigma > 0.0:  # a zero: from a source that has it at this energy, or added by hand
+            origin[index] = next(
+                (candidate for candidate in used if candidate.data is not None and np.any(np.isclose(candidate.data[:, 0], energy, rtol=RTOL, atol=0.0) & ~(candidate.data[:, 1] > 0.0))),
+                None,
+            )
     parts: list[Part] = []
     for index, candidate in enumerate(origin):
         if candidate is None:
@@ -193,17 +201,17 @@ def explain_dataset(path: str, pair: str, xsec: CrossSection, pool: list[Candida
             parts[-1].points += 1
         else:
             parts.append(Part(candidate, float(energies[index]), float(energies[index]), 1))
-    unexplained = [(float(e), float(s)) for (e, s), candidate in zip(data.tolist(), origin, strict=True) if candidate is None]
-    zero_at = None
-    if unexplained and not unexplained[0][1] > 0.0 and unexplained[0][0] <= lowest:
-        zero_at = unexplained.pop(0)[0]  # sigma = 0 at the threshold: part of the recipe, not of a source
+    missing = [(float(e), float(s)) for (e, s), candidate in zip(data.tolist(), origin, strict=True) if candidate is None]
+    added_zeros = [e for e, s in missing if not s > 0.0] if parts else []  # zeros no source has (unknown datasets: nothing to compare)
+    unexplained = [(e, s) for e, s in missing if s > 0.0 or not parts]
+    zero_at = added_zeros[0] if added_zeros and added_zeros[0] <= lowest else None  # the recipe can insert it (zero_at)
     if not parts:
         status = 'unknown'
     elif unexplained:
         status = 'partial'
     else:
         status = 'complete' if len({id(part.candidate) for part in parts}) == 1 else 'combined'
-    return Explanation(path, pair, xsec, status, parts, zero_at, unexplained)
+    return Explanation(path, pair, xsec, status, parts, zero_at, unexplained, added_zeros)
 
 
 def explain_database(database: Database, pool: list[Candidate]) -> list[Explanation]:
@@ -223,8 +231,9 @@ def explain_database(database: Database, pool: list[Candidate]) -> list[Explanat
 def summary(results: list[Explanation]) -> str:
     counts = {status: sum(1 for result in results if result.status == status) for status in ('complete', 'combined', 'partial', 'unknown')}
     lab = sum(1 for result in results if any(part.candidate.note for part in result.parts))
+    padded = sum(1 for result in results if result.added_zeros)
     return f'{len(results)} cross-sections: {counts["complete"]} complete, {counts["combined"]} combined, {counts["partial"]} partial, {counts["unknown"]} without source in the store' + (
-        f'; {lab} over the laboratory energy' if lab else ''
+        (f'; {lab} over the laboratory energy' if lab else '') + (f'; {padded} with σ = 0 added in no source' if padded else '')
     )
 
 
@@ -241,10 +250,16 @@ def source_columns(candidate: Candidate) -> tuple[str, str, str, str]:
     return 'paper', paper, '', table
 
 
-def terminal(results: list[Explanation]) -> list[str]:
-    """The explanation for the terminal: grouped by collision pair, one row per dataset with its status, below it its sources in
-    aligned columns (energy range, points, lxcat/paper, database, species, process); colors by status (common/style.py)"""
-    from piclas_db.common.style import MARKS, styled  # noqa: PLC0415
+def terminal(results: list[Explanation], width: Optional[int] = None) -> list[str]:
+    """The explanation for the terminal, in the groups of the file: /Cross-Sections, the collision pair, the dataset group
+    (ELECTRONIC, VIBRATION, REACTION, ...); one row per dataset with status, points and the threshold point, and on the same row,
+    as far as the terminal is wide, its sources (energy range, points, lxcat/paper, database, species, process) and the points
+    without source; what does not fit continues on the next line at the same column (colors: common/style.py)"""
+    import shutil  # noqa: PLC0415
+
+    from piclas_db.common.style import MARKS, fit, rule, styled  # noqa: PLC0415
+
+    width = width or shutil.get_terminal_size((200, 24)).columns
 
     def number(value: float) -> str:
         return f'{value:.4g}'
@@ -254,28 +269,47 @@ def terminal(results: list[Explanation]) -> list[str]:
     high_width = max((len(number(part.high)) for part in parts), default=1)
     columns = [source_columns(part.candidate) for part in parts]
     widths = [max((len(column[index]) for column in columns), default=0) for index in range(3)]
-    name_width = max((len(result.path.split('/', 3)[3]) for result in results), default=10)
-    lines: list[str] = []
-    pair = None
-    for result in results:
+    keys = [result.path.split('/', 3)[3].split('/') for result in results]  # [group, key] or [dataset]
+    key_width = max((len(key[-1]) for key in keys), default=10)
+    zeros = [f'σ = 0 added: {", ".join(f"{e:g}" for e in result.added_zeros)} eV' if result.added_zeros else '' for result in results]
+    zero_width = max((len(zero) for zero in zeros), default=0)
+    indent = 6 + 2 + key_width + 2 + 8 + 1 + 8 + (2 + zero_width if zero_width else 0) + 3  # where the sources start
+
+    def paint_segment(text: str, role: str) -> str:
+        """A source: the database (Phelps, Biagi-v7.1, a paper) highlighted, the rest plain; other segments in their role"""
+        if role.startswith('source:'):
+            database = role.removeprefix('source:')
+            return text.replace(f'  {database}  ', f'  {styled(database, "value")}  ', 1) if database else text
+        return styled(text, role)
+
+    lines: list[str] = [rule('/Cross-Sections', min(width, 200), heavy=True)]
+    pair = group = None
+    for result, key, zero in zip(results, keys, zeros, strict=True):
         if result.pair != pair:
-            pair = result.pair
-            lines += ['', styled(pair, 'heading')]
+            pair, group = result.pair, None
+            lines += ['', rule(pair, min(width, 200), indent=2)]
+        if len(key) == 2 and key[0] != group:
+            group = key[0]
+            lines.append('    ' + styled(group, 'quiet'))
+        elif len(key) == 1:
+            group = None
         role = STATUS_ROLES.get(result.status, 'quiet')
-        name = result.path.split('/', 3)[3]  # /Cross-Sections/<pair>/<group/key>
-        lines.append(f'  {styled(MARKS[role], role)} {name:<{name_width}}  {styled(f"{result.status:<8}", role)} {styled(f"{len(result.xsec.data):4d} points", "quiet")}')
+        inset = '      ' if len(key) == 2 else '    '
+        name = f'{key[-1]:<{key_width + (6 - len(inset))}}'
+        head = f'{inset}{styled(MARKS[role], role)} {name}  {styled(f"{result.status:<8}", role)} {styled(f"{len(result.xsec.data):4d} pts", "quiet")}'
+        if zero_width:
+            head += '  ' + styled(f'{zero:<{zero_width}}', 'check')  # zeros no source has: barriers set by hand, which PICLas should set
+        segments: list[tuple[str, str]] = []
         for part in result.parts:
             kind, database, species, process = source_columns(part.candidate)
             energy = f'{number(part.low):>{low_width}} – {number(part.high):<{high_width}} eV'
-            row = f'      {energy}  {part.points:4d} pts  {styled(f"{kind:<{widths[0]}}", "quiet")}  {styled(f"{database:<{widths[1]}}", "value")}  {species:<{widths[2]}}  {process}'
+            segments.append((f'{energy} {part.points:4d} pts  {kind:<{widths[0]}}  {database:<{widths[1]}}  {species:<{widths[2]}}  {process}'.rstrip(), f'source:{database}'))
             if part.candidate.note:
-                row += '  ' + styled(f'! {part.candidate.note}', 'check')
-            lines.append(row.rstrip())
-        if result.zero_at is not None:
-            lines.append(styled(f'      σ = 0 at {result.zero_at:g} eV (threshold, from the recipe)', 'quiet'))
-        if result.unexplained:
+                segments.append((f'! {part.candidate.note}', 'check'))
+        if result.unexplained and result.parts:  # unknown: all points are without source, said by the status
             more = ' ...' if len(result.unexplained) > 4 else ''
-            lines.append(styled(f'      not explained: {len(result.unexplained)} point(s), ' + ', '.join(f'{e:g} eV' for e, _ in result.unexplained[:4]) + more, 'check' if result.parts else 'quiet'))
+            segments.append((f'not explained: {len(result.unexplained)} point(s), ' + ', '.join(f'{e:g} eV' for e, _ in result.unexplained[:4]) + more, 'check'))
+        lines += fit(head, segments, indent, width, paint_segment)
     return lines
 
 
@@ -284,8 +318,8 @@ def report(source: str, results: list[Explanation]) -> str:
     lines = [f'# Sources of {source}', '', summary(results), '', '| Dataset | Status | Points | Sources (energy range) | Not explained |', '| --- | --- | --- | --- | --- |']
     for result in results:
         parts = '<br>'.join(f'{part.candidate.name} ({part.low:g}–{part.high:g} eV, {part.points})' + (f' **{part.candidate.note}**' if part.candidate.note else '') for part in result.parts)
-        if result.zero_at is not None:
-            parts += f'<br>σ = 0 at {result.zero_at:g} eV'
+        if result.added_zeros:
+            parts += f'<br>σ = 0 added at {", ".join(f"{e:g}" for e in result.added_zeros)} eV (in no source)'
         missing = f'{len(result.unexplained)}' if result.unexplained else ''
         lines.append(f'| `{result.path}` | {result.status} | {len(result.xsec.data)} | {parts or "–"} | {missing} |')
     lines += ['', 'A dataset over the **laboratory energy** matches its source only if the energies are not converted to the collision energy PICLas uses.']
@@ -328,6 +362,9 @@ def recipe_draft(source: str, results: list[Explanation]) -> str:
         if result.zero_at is not None:
             entry['zero_at'] = short(result.zero_at)
         literature.append(entry)
+        others = [e for e in result.added_zeros if e != result.zero_at]
+        if others:
+            comments.append(f'# {result.path}: sigma = 0 added at {", ".join(f"{e:g}" for e in others)} eV (in no source): not rebuilt')
     content: dict[str, object] = {'description': f'Draft recipe derived from the numbers of {source} (piclas-db rebuild --explain); check before use'}
     if lxcat:
         content['cross_sections'] = [{'source': 'lxcat', 'database': database, 'species': species, 'pair': pair, 'processes': sorted(set(processes))} for (pair, database, species), processes in sorted(lxcat.items())]

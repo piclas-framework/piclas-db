@@ -240,6 +240,25 @@ def same(row: RateRow, unit: str, C: float, n: float, Td: float) -> list[str]:
     return differences
 
 
+def labelled_differences(row: RateRow, unit: str, C: float, n: float, Td: float) -> list[str]:
+    """The differences of same() with the side of each value: 'C: h5 2e+21, table 1e+21 (x2)' (h5: the database explained, table:
+    the rate table in the store)"""
+    differences = []
+    expected = row.prefactor(unit)
+    if abs(C - expected) > C_TOLERANCE * abs(expected):
+        differences.append(f'C: h5 {C:.4g}, table {expected:.4g} (×{C / expected:.3g})')
+    if abs(n - row.n) > 1.0e-3:
+        differences.append(f'n: h5 {n:+.3f}, table {row.n:+.3f}')
+    if abs(Td - row.Td) > max(1.0, 1.0e-4 * row.Td):
+        differences.append(f'T_d: h5 {Td:.0f}, table {row.Td:.0f}')
+    return differences
+
+
+def table_label(table: Table, row: RateRow) -> str:
+    """'table = park-1993/table2-rates-air row 2'"""
+    return f'table = {table.name.removeprefix("literature/")} row {row.row}'
+
+
 def rounded(value: float, exact: float) -> bool:
     """value is exact rounded to 3 to 5 significant digits (or equal to 1e-4): the usual storage of a converted prefactor"""
     return abs(value / exact - 1.0) < 1.0e-4 or any(math.isclose(float(f'{exact:.{digits - 1}e}'), float(f'{value:.{digits - 1}e}'), rel_tol=1.0e-12) for digits in (3, 4, 5))
@@ -316,10 +335,11 @@ def explain_reactions(database: Database, tables: list[Table]) -> list[ReactionE
                     table, row = matching[0]
                     expected = row.prefactor(table.unit)
                     if not rounded(C, expected):
-                        grouped.setdefault(f'C {C:.4g} vs. {expected:.4g} ({C / expected - 1.0:+.2%}, within the tolerance; row {row.row})', []).append(body or '')
+                        grouped.setdefault(f'C: h5 {C:.4g}, table {expected:.4g} ({C / expected - 1.0:+.2%}, within the tolerance) [{table_label(table, row)}]', []).append(body or '')
                 else:
                     best = min(differences, key=len)
-                    grouped.setdefault(f'{"; ".join(best)} (row {candidates[differences.index(best)][1].row})', []).append(body or '')
+                    table, row = candidates[differences.index(best)]
+                    grouped.setdefault(f'{"; ".join(labelled_differences(row, table.unit, C, n, Td))} [{table_label(table, row)}]', []).append(body or '')
                     worst = 'differs'
             details = [(', '.join(b for b in group if b) + ': ' if any(group) else '') + message for message, group in grouped.items()]
             result.checks.append(ModelCheck(model_name, worst, details))
@@ -338,22 +358,51 @@ def describe(result: ReactionExplanation) -> list[str]:
 CHECK_ROLES = {'match': 'ok', 'missing': 'check', 'differs': 'error'}
 
 
-def terminal(results: list[ReactionExplanation]) -> list[str]:
-    """The reaction explanation for the terminal: reaction and Arrhenius values aligned, one row per chemistry model with a colored
-    status (common/style.py)"""
-    from piclas_db.common.style import MARKS, styled  # noqa: PLC0415
+def terminal(results: list[ReactionExplanation], source: str = 'h5', width: Optional[int] = None) -> list[str]:
+    """The reaction explanation for the terminal, compact: the reaction with its Arrhenius values and, on the same line, the
+    chemistry models with the same outcome (most often all models match: one line per reaction); other outcomes on the lines below;
+    what does not fit the terminal continues at the same column. In every difference 'h5' is the value of the database explained
+    (source), 'table' the one of the rate table in the store"""
+    import shutil  # noqa: PLC0415
 
-    width = max((len(result.name) for result in results), default=10)
-    model_width = max((len(check.model) for result in results for check in result.checks), default=10)
-    lines = []
+    from piclas_db.common.style import MARKS, fit, styled  # noqa: PLC0415
+
+    width = width or shutil.get_terminal_size((200, 24)).columns
+    name_width = max((len(result.name) for result in results), default=10)
+    values_width = 44
+    indent = name_width + 2 + values_width
+
+    def paint(text: str, role: str) -> str:
+        if role.startswith('outcome:'):  # '✗ differs Model, Model': mark and status in the color of the outcome
+            outcome = role.removeprefix('outcome:')
+            mark, _, rest = text.partition(' ')
+            status = next((name for name in ('no table', 'differs', 'missing', 'match') if rest.startswith(name)), None)
+            if status is None or not (mark in MARKS.values() or mark == '-'):
+                return text  # a continuation line of a long list of models
+            return styled(f'{mark} {status}', outcome) + rest[len(status) :]
+        return styled(text, role)
+
+    lines = [styled(f'h5 = {source}, table = the rate table in the store (literature/<paper>/<table>, row)', 'quiet')]
     for result in results:
-        lines.append(f'{styled(f"{result.name:<{width}}", "heading")}  C = {result.C:<10.4g} n = {result.n:+.3f}  T_d = {result.Td:.0f} K')
+        values = f'C = {result.C:<10.4g} n = {result.n:+.3f}  T_d = {result.Td:>6.0f} K'.ljust(values_width)
+        head = styled(f'{result.name:<{name_width}}', 'heading') + '  ' + values[:-3]
+        grouped: dict[tuple[str, tuple[str, ...]], list[str]] = {}  # (status, details) -> models
         for check in result.checks:
-            role = CHECK_ROLES.get(check.status, 'quiet')
-            details = ': ' + '; '.join(check.details) if check.details else ''
-            lines.append(f'  {styled(MARKS.get(role, "-"), role)} {styled(f"{check.status:<8}", role)} {check.model:<{model_width}}{styled(details, "quiet")}')
-        if result.found_in:
-            lines.append(styled('      same values in: ' + ', '.join(result.found_in), 'quiet'))
+            grouped.setdefault((check.status, tuple(check.details)), []).append(check.model)
+        order = {'differs': 0, 'missing': 1, 'match': 2}  # what needs a look first; 'no table' last
+        outcomes = []
+        for (status, details), models in sorted(grouped.items(), key=lambda item: order.get(item[0][0], 3)):
+            role = CHECK_ROLES.get(status, 'quiet')
+            segments = [(f'{MARKS.get(role, "-")} {status} {", ".join(models)}', f'outcome:{role}')]
+            if details:
+                segments.append(('; '.join(details), 'check' if role == 'error' else 'quiet'))
+            outcomes.append(segments)
+        if not outcomes:
+            outcomes = [[('- no chemistry model', 'quiet')]]
+        if result.found_in and any(status != 'match' for status, _ in grouped):
+            outcomes.append([('same values in: ' + ', '.join(result.found_in), 'quiet')])
+        for number, segments in enumerate(outcomes):
+            lines += fit(head if number == 0 else ' ' * (indent - 3), segments, indent, width, paint, narrow=45)
     return lines
 
 
