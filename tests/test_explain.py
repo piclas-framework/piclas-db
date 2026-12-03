@@ -101,7 +101,7 @@ def test_explain(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys
     assert main(['rebuild', str(old), '--explain', '--report', str(report), '--recipe-out', str(draft)]) == 0
     out = capsys.readouterr().out
     assert '5 cross-sections: 3 complete, 0 combined, 1 partial, 1 without source in the store; 1 over the laboratory energy' in out
-    assert '** over the laboratory energy **' in out
+    assert '! over the laboratory energy' in out
     assert '| `/Cross-Sections/H2-H2Ion1/REACTION/H2Ion1-H2` | complete |' in report.read_text()
     recipe = load_recipe(draft)  # the draft is a valid recipe
     assert recipe.cross_sections[0].database == 'Test-A' and recipe.cross_sections[0].processes == ['E + Ar -> E + Ar']

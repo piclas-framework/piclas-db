@@ -228,13 +228,54 @@ def summary(results: list[Explanation]) -> str:
     )
 
 
-def describe(result: Explanation) -> list[str]:
-    lines = [f'{result.path}: {result.status} ({len(result.xsec.data)} points)']
-    lines.extend(f'    {part.low:g}-{part.high:g} eV  {part.points:4d} points  {part.candidate.name}' + (f'  ** {part.candidate.note} **' if part.candidate.note else '') for part in result.parts)
-    if result.zero_at is not None:
-        lines.append(f'    sigma = 0 at {result.zero_at:g} eV')
-    if result.unexplained:
-        lines.append(f'    not explained: {len(result.unexplained)} point(s), ' + ', '.join(f'{e:g} eV' for e, _ in result.unexplained[:4]) + (' ...' if len(result.unexplained) > 4 else ''))
+STATUS_ROLES = {'complete': 'ok', 'combined': 'ok', 'partial': 'check', 'unknown': 'error'}
+
+
+def source_columns(candidate: Candidate) -> tuple[str, str, str, str]:
+    """A source as columns: kind, database (or paper), species, process (or table)"""
+    reference = candidate.reference
+    if candidate.kind == 'lxcat':
+        return 'lxcat', reference.get('database', ''), reference.get('species', '').replace(' ', ''), reference.get('process', '')
+    source = reference.get('source', candidate.name).removeprefix('literature/')
+    paper, _, table = source.partition('/')
+    return 'paper', paper, '', table
+
+
+def terminal(results: list[Explanation]) -> list[str]:
+    """The explanation for the terminal: grouped by collision pair, one row per dataset with its status, below it its sources in
+    aligned columns (energy range, points, lxcat/paper, database, species, process); colors by status (common/style.py)"""
+    from piclas_db.common.style import MARKS, styled  # noqa: PLC0415
+
+    def number(value: float) -> str:
+        return f'{value:.4g}'
+
+    parts = [part for result in results for part in result.parts]
+    low_width = max((len(number(part.low)) for part in parts), default=1)
+    high_width = max((len(number(part.high)) for part in parts), default=1)
+    columns = [source_columns(part.candidate) for part in parts]
+    widths = [max((len(column[index]) for column in columns), default=0) for index in range(3)]
+    name_width = max((len(result.path.split('/', 3)[3]) for result in results), default=10)
+    lines: list[str] = []
+    pair = None
+    for result in results:
+        if result.pair != pair:
+            pair = result.pair
+            lines += ['', styled(pair, 'heading')]
+        role = STATUS_ROLES.get(result.status, 'quiet')
+        name = result.path.split('/', 3)[3]  # /Cross-Sections/<pair>/<group/key>
+        lines.append(f'  {styled(MARKS[role], role)} {name:<{name_width}}  {styled(f"{result.status:<8}", role)} {styled(f"{len(result.xsec.data):4d} points", "quiet")}')
+        for part in result.parts:
+            kind, database, species, process = source_columns(part.candidate)
+            energy = f'{number(part.low):>{low_width}} – {number(part.high):<{high_width}} eV'
+            row = f'      {energy}  {part.points:4d} pts  {styled(f"{kind:<{widths[0]}}", "quiet")}  {styled(f"{database:<{widths[1]}}", "value")}  {species:<{widths[2]}}  {process}'
+            if part.candidate.note:
+                row += '  ' + styled(f'! {part.candidate.note}', 'check')
+            lines.append(row.rstrip())
+        if result.zero_at is not None:
+            lines.append(styled(f'      σ = 0 at {result.zero_at:g} eV (threshold, from the recipe)', 'quiet'))
+        if result.unexplained:
+            more = ' ...' if len(result.unexplained) > 4 else ''
+            lines.append(styled(f'      not explained: {len(result.unexplained)} point(s), ' + ', '.join(f'{e:g} eV' for e, _ in result.unexplained[:4]) + more, 'check' if result.parts else 'quiet'))
     return lines
 
 

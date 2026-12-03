@@ -3,6 +3,13 @@
 piclas-db starts with version 0.1.0. The minor version (0.x.0) is incremented with each development step until the tool is
 feature complete, which will be released as version 1.0.0. The version is defined in `pyproject.toml` only.
 
+## 0.81.0
+
+* `rebuild --explain`: new terminal layout with colors: grouped by collision pair, one row per dataset with ✓/!/✗ and its status
+  (complete, combined green; partial yellow; unknown red) and number of points; below it its sources in aligned columns: energy
+  range, points, lxcat/paper, database (highlighted), species, process; notes such as "over the laboratory energy" in yellow;
+  reactions: name and Arrhenius values aligned, one colored row per chemistry model (match, missing, differs); `--color`
+
 ## 0.80.4
 
 * `store --commit`: also commits changed or new files under `notes/` of the private store (runbook `fill-store.md`, `findings.md`);

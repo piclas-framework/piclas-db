@@ -36,6 +36,7 @@ from piclas_db.readers import DatabaseReadError, read_database
 from piclas_db.rebuild import Derivation, derive, recipe_yaml
 from piclas_db.recipe import RecipeError, parse_recipe
 from piclas_db.resolve import Origin, resolve
+from piclas_db.common.style import styled
 from piclas_db.store import Store
 from piclas_db.writer import write_database
 # ==================================================================================================================================
@@ -84,9 +85,8 @@ def explain_reactions(database: Database, store: Store) -> list:
         return []
     results = rates.explain_reactions(database, tables)
     print(f'{len(database.reactions)} reactions compared with {len(tables)} rate tables')
-    for result in results:
-        print('\n'.join(rates.describe(result)))
-    print(rates.summary(results))
+    print('\n'.join(rates.terminal(results)))
+    print(styled(rates.summary(results), 'heading'))
     return results
 
 
@@ -101,11 +101,12 @@ def explain(args: argparse.Namespace) -> int:
         print(f'ERROR: {e}')
         return 1
     pool = explaining.candidates(store)
-    print(f'{args.source}: {sum(len(p.cross_sections) for p in old.collision_pairs.values())} cross-sections compared with {len(pool)} candidates in {store.root}')
+    print(styled(f'{args.source}: {sum(len(p.cross_sections) for p in old.collision_pairs.values())} cross-sections compared with {len(pool)} candidates in {store.root}', 'heading'))
     results = explaining.explain_database(old, pool)
-    for result in results:
-        print('\n'.join(explaining.describe(result)))
-    print(explaining.summary(results))
+    print('\n'.join(explaining.terminal(results)))
+    print()
+    print(styled(explaining.summary(results), 'heading'))
+    print()
     reactions = explain_reactions(old, store)
     if args.report:
         text = explaining.report(args.source, results)

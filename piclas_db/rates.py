@@ -335,6 +335,28 @@ def describe(result: ReactionExplanation) -> list[str]:
     return lines
 
 
+CHECK_ROLES = {'match': 'ok', 'missing': 'check', 'differs': 'error'}
+
+
+def terminal(results: list[ReactionExplanation]) -> list[str]:
+    """The reaction explanation for the terminal: reaction and Arrhenius values aligned, one row per chemistry model with a colored
+    status (common/style.py)"""
+    from piclas_db.common.style import MARKS, styled  # noqa: PLC0415
+
+    width = max((len(result.name) for result in results), default=10)
+    model_width = max((len(check.model) for result in results for check in result.checks), default=10)
+    lines = []
+    for result in results:
+        lines.append(f'{styled(f"{result.name:<{width}}", "heading")}  C = {result.C:<10.4g} n = {result.n:+.3f}  T_d = {result.Td:.0f} K')
+        for check in result.checks:
+            role = CHECK_ROLES.get(check.status, 'quiet')
+            details = ': ' + '; '.join(check.details) if check.details else ''
+            lines.append(f'  {styled(MARKS.get(role, "-"), role)} {styled(f"{check.status:<8}", role)} {check.model:<{model_width}}{styled(details, "quiet")}')
+        if result.found_in:
+            lines.append(styled('      same values in: ' + ', '.join(result.found_in), 'quiet'))
+    return lines
+
+
 def summary(results: list[ReactionExplanation]) -> str:
     counts = Counter(check.status for result in results for check in result.checks)
     orphans = sum(1 for result in results if not result.found_in)
