@@ -1,10 +1,10 @@
 description: >
   Argon for the GEC reference cell tutorial: electron collisions from Biagi-v7.1, Ar+/Ar ion collisions from Phelps
-  (LXCat download with both databases for Ar, see piclas-db guide).
+  (LXCat: one download with both databases or one per database, now or later; see piclas-db guide).
 cross_sections:
-  - source: lxcat/biagi-v7.1+phelps/ar
-    database: Biagi
+  - source: lxcat                      # all LXCat downloads in the store, looked up per process
+    database: Biagi-v7.1
     species: e / Ar
-  - source: lxcat/biagi-v7.1+phelps/ar
+  - source: lxcat
     database: Phelps
     species: Ar^+ / Ar

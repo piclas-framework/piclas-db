@@ -59,16 +59,35 @@ def formula(name: str) -> str:
     return MOLECULES.get(name.lower(), name.capitalize())
 
 
+# LXCat databases whose name is the start of another one's: the guide names the one meant and the other (LXCat's descriptions)
+SIMILAR = {
+    'biagi': ('Biagi (transcription of data from SF Biagi\'s Fortran code, Magboltz)', 'Biagi-v7.1 (Magboltz version 7.1)', 'biagi-v7.1'),
+    'biagi-v7.1': ('Biagi-v7.1 (Magboltz version 7.1)', 'Biagi (transcription of data from SF Biagi\'s Fortran code, Magboltz)', 'biagi'),
+}
+
+
+def similar(requirement: Requirement) -> list[str]:
+    """Notes for databases that are easy to confuse in LXCat's list: 'lxcat/biagi/ar' selects "Biagi", not "Biagi-v7.1" (and the other way round)"""
+    if requirement.provider != 'lxcat':
+        return []
+    databases, _, species = requirement.dataset.partition('/')
+    notes = []
+    for name in databases.split('+'):
+        if name.lower() in SIMILAR:
+            meant, other, other_name = SIMILAR[name.lower()]
+            notes.append(f'  Note: LXCat lists two Biagi databases. Select exactly "{meant}", not "{other}" (that one: lxcat/{databases.replace(name, other_name)}/{species}).')
+    return notes
+
+
 def placeholders(requirement: Requirement) -> dict[str, str]:
     if requirement.provider == 'lxcat':
         databases, _, species = requirement.dataset.partition('/')
-        names = [name.capitalize() for name in databases.split('+')]
+        names = [name[0].upper() + name[1:] for name in databases.split('+')]  # 'biagi-v7.1' -> 'Biagi-v7.1'
         return {
             'databases': ', '.join(names),
-            'projectile': 'e',
+            'projectile': f'e and {formula(species)}+' if 'phelps' in databases.split('+') and species.lower() in ('ar', 'he', 'xe') else 'e',  # Phelps: also the ion data (Ar+ / Ar)
             'file': f'lxcat-{databases.replace("+", "-")}-e-{species.replace("+", "-")}-{datetime.date.today().isoformat()}.txt',
             'species': ', '.join(formula(part) for part in species.split('+')),
-            'permlinks': ', '.join(f'https://www.lxcat.net/{name}' for name in names),
         }
     if requirement.provider == 'nist-asd':
         species = requirement.dataset.rsplit('/', 1)[-1]
@@ -86,7 +105,11 @@ def guide(requirement: Requirement) -> list[str]:
     values = placeholders(requirement)
     lines = [styled(str(requirement), 'heading') + styled(f' ({provider["name"]})', 'quiet')]
     for number, step in enumerate(provider['steps'], start=1):
-        lines.append(f'  {number}. {fill(" ".join(str(step).split()), values, lambda value: styled(value, "value"))}')
+        first, *more = (' '.join(part.split()) for part in str(step).split('\n') if part.strip())  # \n in a step: sub-items a), b), ...
+        lines.append(f'  {number}. {fill(first, values, lambda value: styled(value, "value"))}')
+        lines += [f'     {fill(part, values, lambda value: styled(value, "value"))}' for part in more]
+        if number == 3:  # the step that selects the databases
+            lines += [styled(note, 'check') for note in similar(requirement)]
     lines.append(styled(f'  Terms: {" ".join(provider["terms"].split())}', 'quiet'))
     return lines
 

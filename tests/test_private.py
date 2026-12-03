@@ -177,6 +177,11 @@ def test_uncommitted_changes(remote: str, files: pathlib.Path, tmp_path: pathlib
     assert git.changes(store) == []
     assert main(['store', '--commit', '--store', str(store)]) == 0
     assert 'Nothing to commit' in capsys.readouterr().out
+    (store / 'notes').mkdir(exist_ok=True)
+    (store / 'notes' / 'fill-store.md').write_text('# runbook\n')  # notes are committed too
+    assert main(['store', '--commit', '--store', str(store)]) == 0
+    assert 'Committed 1 file(s) (notes: notes/fill-store.md)' in capsys.readouterr().out
+    assert git.changes(store) == []
     assert main(['fetch', '--store', str(store)]) == 0  # pull works again
     assert (store / 'notes.txt').is_file()
     assert main(['store', '--commit', '--store', str(tmp_path / 'plain')]) == 1  # not a clone

@@ -298,7 +298,79 @@ def test_import_picture_and_date_from_name(tmp_path: pathlib.Path, capsys: pytes
     assert main(['import', '--source-dir', str(directory), '--store', str(store), '-n', '--color', 'never']) == 0
     output = capsys.readouterr().out
     assert 'retrieved 2026-12-02, from the file name' in output
-    assert 'picture:' in output and (tmp_path / 'lxcat-test-e-ar-2026-12-02.check.pdf').stat().st_size > 1000
+    assert 'Pictures of the 1 LXCat file(s) (all files passed)' in output and (tmp_path / 'lxcat-test-e-ar-2026-12-02.check.pdf').stat().st_size > 1000
     assert main(['import', '--source-dir', str(directory), '--store', str(store)]) == 0
     entry = next(entry for entry in Store(store).entries() if entry.meta['provider'] == 'lxcat')
     assert entry.meta['retrieved'] == '2026-12-02'
+
+
+def test_import_lxcat_zip_and_unpacked_copy(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    """All files are listed first; LXCat's Download.zip (TXT, PNG), its unpacked copy and a copy saved under its own name: one is
+    imported (the ZIP), the others are marked as ignored; pictures only when every file passes"""
+    import zipfile  # noqa: PLC0415
+
+    monkeypatch.chdir(tmp_path)
+    directory = tmp_path / 'lxcat'
+    (directory / 'Download').mkdir(parents=True)
+    with zipfile.ZipFile(directory / 'Download.zip', 'w') as archive:
+        archive.writestr('Download/Cross section.txt', LXCAT)
+        archive.writestr('Download/Cross section.png', b'not an image')
+    (directory / 'Download' / 'Cross section.txt').write_text(LXCAT)
+    (directory / 'Download' / 'Cross section.png').write_bytes(b'not an image')
+    (directory / 'lxcat-test-a-test-b-e-ar-2026-06-01.txt').write_text(LXCAT)
+    store = str(tmp_path / 'store')
+    assert main(['import', '--source-dir', str(directory), '--store', store, '-n', '--color', 'never']) == 0
+    output = capsys.readouterr().out
+    listing = output.split('Files considered (4) in')[1].split('\n\n')[0]
+    assert 'Download.zip' in listing and '(this one; 2 other file(s) with its data ignored)' in listing
+    assert listing.count('the same data as Download.zip: ignored') == 2
+    assert '- Download/Cross section.png' in listing and 'not LXCat, NIST ASD or a known format: ignored' in listing
+    assert '1 would be imported, 0 already in the store, 3 skipped, 0 failed' in output
+    assert output.index('1 would be imported') < output.index('Pictures of the 1 LXCat file(s) (all files passed)')
+
+    # without the ZIP: the copy named with its date is preferred to Cross section.txt
+    (directory / 'Download.zip').unlink()
+    assert main(['import', '--source-dir', str(directory), '--store', store, '-n', '--color', 'never']) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert any('Cross section.txt' in line and 'the same data as lxcat-test-a-test-b-e-ar-2026-06-01.txt: ignored' in line for line in lines)
+
+    # a file with only one database of the download (part of it), and a picture of an earlier dry run in the folder: ignored
+    only_a = LXCAT.split('xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nDATABASE:         Test-B', maxsplit=1)[0]
+    (directory / 'lxcat-test-a-e-ar-2026-06-01.txt').write_text(only_a)
+    (directory / 'old.check.pdf').write_bytes(b'%PDF-1.4')
+    assert main(['import', '--source-dir', str(directory), '--store', store, '-n', '--color', 'never']) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert any('lxcat-test-a-e-ar-2026-06-01.txt' in line and 'all 2 process(es) are also in lxcat-test-a-test-b-e-ar-2026-06-01.txt' in line for line in lines)
+    assert any('old.check.pdf' in line and 'picture of a dry run' in line for line in lines)
+    assert any('(this one; 2 other file(s) with its data ignored)' in line for line in lines)
+    assert any('1 process(es) only in lxcat-test-a-test-b-e-ar-2026-06-01.txt, in none of the 1 smaller file(s):' in line for line in lines)
+    assert any('Test-B Ar^+/Ar: Ar+ + Ar -> , Backscat' in line or ('test-b' in line.lower() and 'Backscat' in line) for line in lines)
+    (directory / 'lxcat-test-a-e-ar-2026-06-01.txt').unlink()
+
+    # a file with the same processes but other numbers is an error, and no pictures are drawn
+    (directory / 'Download' / 'Cross section.txt').write_text(LXCAT.replace('3.0e-20', '3.3e-20'))
+    assert main(['import', '--source-dir', str(directory), '--store', store, '-n', '--color', 'never']) == 1
+    output = capsys.readouterr().out
+    assert 'but with other data' in output and 'pictures not drawn: 1 file(s) failed' in output
+
+
+def test_store_check_and_remove(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Biagi alone first, the Biagi + Phelps download later: the first file is redundant (store --check), and can be removed"""
+    store = str(tmp_path / 'store')
+    only_a = LXCAT.split('xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nDATABASE:         Test-B', maxsplit=1)[0]
+    (tmp_path / 'lxcat-test-a-e-ar-2026-06-01.txt').write_text(only_a)
+    (tmp_path / 'lxcat-test-a-test-b-e-ar-2026-06-02.txt').write_text(LXCAT)
+    assert main(['import', str(tmp_path / 'lxcat-test-a-e-ar-2026-06-01.txt'), '--store', store]) == 0
+    assert main(['import', str(tmp_path / 'lxcat-test-a-test-b-e-ar-2026-06-02.txt'), '--store', store]) == 0
+    assert '1 new process(es), 2 already in the store (identical)' in capsys.readouterr().out
+    assert main(['store', '--check', '--store', store, '--color', 'never']) == 0
+    output = capsys.readouterr().out
+    first = next(str(entry.relative) for entry in Store(pathlib.Path(store)).entries() if '2026-06-01' in str(entry.meta.get('retrieved')))
+    assert f'redundant  {first}: all processes also in' in output and f'piclas-db store --remove {first}' in output
+    other = next(str(entry.relative) for entry in Store(pathlib.Path(store)).entries() if str(entry.relative) != first)
+    assert main(['store', '--remove', other, '--store', store, '--color', 'never']) == 1  # only redundant files
+    assert main(['store', '--remove', first, '--store', store, '--color', 'never']) == 0
+    assert [str(entry.relative) for entry in Store(pathlib.Path(store)).entries()] == [other]
+    capsys.readouterr()
+    assert main(['store', '--check', '--store', store, '--color', 'never']) == 0
+    assert 'no redundant LXCat files, no conflicts' in capsys.readouterr().out

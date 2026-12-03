@@ -185,6 +185,9 @@ def build_parser() -> argparse.ArgumentParser:
             sub.add_argument('--store', help='local store (default: $PICLAS_DB_STORE or ~/.local/share/piclas-db/store)')
             sub.add_argument('--verify', action='store_true', help='check that every file still matches its sha256')
             sub.add_argument('--commit', action='store_true', help='commit store files that were not committed (e.g. after a failed import)')
+            sub.add_argument('--check', action='store_true', help='LXCat files whose processes are all in other stored files (redundant), and processes with other numbers in two files (conflicts)')
+            sub.add_argument('--color', choices=['auto', 'always', 'never'], default=None, help='colors: auto (on a terminal, default), always (also into a pipe), never')
+            sub.add_argument('--remove', nargs='+', metavar='FILE', help='remove redundant files that --check lists (path in the store, e.g. lxcat/phelps/ar/2026-12-03_1a2b3c4d.xml); nothing else can be removed')
         elif name == 'export':
             sub.add_argument('source', help='database file (.h5) of any layout')
             sub.add_argument('-o', '--output', help='new or empty directory for the tables')

@@ -141,7 +141,9 @@ def select_processes(found: list[Found], selection: CrossSectionSelection) -> li
     candidates = [item for item in found if item[0].species.replace(' ', '') == selection.species.replace(' ', '')]
     databases = sorted({item[0].database for item in candidates})
     if selection.database:
-        databases = [name for name in databases if name.lower().startswith(selection.database.lower())]
+        wanted = selection.database.lower()
+        exact = [name for name in databases if name.split(' ')[0].lower() == wanted]  # 'Biagi' is not 'Biagi-v7.1' (LXCat has both)
+        databases = exact or [name for name in databases if name.lower().startswith(wanted)]
     if not databases:
         raise BuildError(f'{selection.source}: no data for {selection.species!r}' + (f' in database {selection.database!r}' if selection.database else ''))
     if len(databases) > 1:

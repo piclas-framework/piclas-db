@@ -24,7 +24,7 @@ piclas-db import ~/Downloads/Download.zip
 description: Argon plasma - electrons (Biagi-v7.1) and Ar+ in Ar (Phelps)
 cross_sections:
   - source: lxcat/biagi-v7.1+phelps/ar        # file in the store: <provider>/<dataset> (see piclas-db store)
-    database: Biagi                            # LXCat database in the file (start of its name)
+    database: Biagi-v7.1                       # LXCat database: its name ("Biagi" is another database), or the start of it
     species: e / Ar                            # LXCat SPECIES
   - source: lxcat/biagi-v7.1+phelps/ar
     database: Phelps
@@ -157,13 +157,14 @@ regardless of later downloads, pin the file with the start of its sha256 (`picla
 
 ## 6. Downloads that grow: `source: lxcat`
 
-If the processes are spread over several downloads (Elastic and Excitation first, Ionization later), select by database and species
-instead of by file:
+If the data are in several downloads (one file per database, or Elastic and Excitation first, Ionization later), select by
+database and species instead of by file. The build is then the same however the data were downloaded: one file with Biagi-v7.1 and
+Phelps, one file each, or one now and one later (the lookup is per process; the GEC recipe `recipes/gec-argon.yaml` does this):
 
 ```yaml
 cross_sections:
   - source: lxcat                              # all LXCat downloads in the store
-    database: Biagi
+    database: Biagi-v7.1
     species: e / Ar
     processes: [Elastic, Excitation, Ionization]   # with source: lxcat, these must all be found
 ```

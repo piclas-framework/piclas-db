@@ -73,14 +73,15 @@ piclas-db guide lxcat/biagi-v7.1+phelps/ar
 
 ```
 lxcat/biagi-v7.1+phelps/ar (LXCat (www.lxcat.net))
-  1. Open https://www.lxcat.net and go to the data center for scattering cross sections (https://fr.lxcat.net/data/set_type.php).
+  1. Open the LXCat data center, https://nl.lxcat.net/data/set_type.php (www.lxcat.net only shows the news page; mirrors fr.lxcat.net, us.lxcat.net).
   2. Select "Scattering Cross Sections" and press "Next".
   3. Deselect all databases (minus button), then select: Biagi-v7.1, Phelps. Press "Next".
   4. Select the species. They are grouped by projectile: first e (electron scattering; ions such as Ar+, He+, Xe+ are the ion data of a database), then the target Ar. Press "Next".
   5. Keep all processes selected (or select the ones you need) and press "Next".
-  6. Download the data in text format ("Download data") into an empty folder, e.g. ~/Downloads/lxcat. If the zip download
-     fails: open the data in the browser, select all (Ctrl+A), copy, and save it in that folder as
-     lxcat-biagi-v7.1-phelps-e-ar-2026-06-01.txt (XML: the same name with .xml). ...
+  6. Save the data in an empty folder, e.g. ~/Downloads/lxcat, in one of three ways (the first that works):
+     a) "Download data": the browser saves Download.zip (...). Keep the ZIP as it is: ...
+     b) Right-click the link to the text format, "Save link as...", name lxcat-biagi-v7.1-phelps-e-ar-2026-06-01.txt.
+     c) Open the data in the browser, select all (Ctrl+A), copy, and save it as lxcat-biagi-v7.1-phelps-e-ar-2026-06-01.txt ...
   ...
 ```
 

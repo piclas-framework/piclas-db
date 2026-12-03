@@ -3,6 +3,81 @@
 piclas-db starts with version 0.1.0. The minor version (0.x.0) is incremented with each development step until the tool is
 feature complete, which will be released as version 1.0.0. The version is defined in `pyproject.toml` only.
 
+## 0.80.4
+
+* `store --commit`: also commits changed or new files under `notes/` of the private store (runbook `fill-store.md`, `findings.md`);
+  the hint for uncommitted changes says so
+
+## 0.80.3
+
+* `import`: under a download whose smaller parts are ignored, the processes that none of the parts has are listed by name (e.g.
+  the Ar+ / Ar processes of Phelps when the separate Phelps file was downloaded for e / Ar only)
+
+## 0.80.2
+
+* LXCat overview: the headings of the legend parts (database and collision pair) on a gray box
+
+## 0.80.1
+
+* LXCat pictures: one overview at the beginning with everything the download contains (all databases and collision pairs),
+  numbered through the file; the legend in parts, one per database and pair, each headed in bold with the pair's line style;
+  colors by kind, a symbol per process across the file; the single pages numbered "7 of 10" through the file
+
+## 0.80.0
+
+* `import`: every LXCat process is compared with the processes in the store: a file whose processes are all there with the same
+  numbers is not stored ("nothing new"); otherwise the new and updated processes are listed by name; the same process and update
+  time with other numbers is refused at import (before: only the build stopped)
+* `store --check`: LXCat files whose processes are all in other stored files (redundant), and conflicts; `store --remove FILE`
+  removes redundant files only (committed in the private repository)
+* LXCat pictures: legend entries and titles carry the LXCat database (`3 Biagi-v7.1 electronic 11.5`); a download with several
+  databases gets an overview and pages per database (before, the processes of the second database with the same key as one of
+  the first were not drawn)
+* `docs/design/duplicate-data.md`: the rule (the unit is a single LXCat process), what is done, what is open
+
+## 0.79.1
+
+* `import`: a LXCat file whose processes are all in another file of the run (one database of a combined download, e.g.
+  Biagi-v7.1 alone next to the Biagi-v7.1 + Phelps ZIP) is ignored ("part of that download"), the largest download is kept;
+  pictures of earlier dry runs (`*.check.pdf`) in the folder are listed as such and ignored
+* LXCat pictures: matplotlib warnings no longer break the progress bar line; the y range is set only when it is a valid range
+
+## 0.79.0
+
+* `import` (data files): first a list of all files considered, each with what it is; LXCat files with the same data (Download.zip,
+  its unpacked `Cross section.txt` and `.xml`, a copy saved under its own name) are imported once, preferring the ZIP (TXT and XML
+  checked against each other), then a file named with its date, then TXT; the others are marked "the same data as ...: ignored".
+  The same processes with other numbers are an error. Files that are not data (the PNG of the ZIP) are listed as ignored
+* `import -n`: the pictures are drawn after all files were checked, and only when none failed ("pictures not drawn: N file(s)
+  failed"); each result line gives the time it took
+* progress bar of the pictures: counts finished pages, so it ends at 100 %
+
+## 0.78.2
+
+* `build`: `database:` takes the database of exactly that name first (`Biagi` and `Biagi-v7.1` are two LXCat databases), the start
+  of a name only when no name matches exactly; before, both matched `Biagi` and the build stopped
+* `recipes/gec-argon.yaml`: `source: lxcat` with `database: Biagi-v7.1` and `Phelps`: works with one download of both databases,
+  one file per database, or files imported at different times (test: the three builds are identical)
+
+## 0.78.1
+
+* `guide` (LXCat): LXCat lists two Biagi databases, "Biagi" (transcription of Magboltz) and "Biagi-v7.1" (Magboltz 7.1): the
+  guide says which one to select exactly and how to ask for the other; database names keep their case after the first letter
+  (`Biagi-v7.1`); with Phelps for Ar, He, Xe the ion projectile (Ar+) is selected too (Phelps' ion data, e.g. Ar+ / Ar of the GEC
+  recipe)
+
+## 0.78.0
+
+* `import`: an LXCat file with the same processes as another file of the run is skipped ("unpacked copy of the ZIP?"), so
+  LXCat's `Download.zip` and its unpacked `Download/Cross section.txt`, `.xml` are stored once; in `--source-dir` ZIPs come first
+* `guide` (LXCat): three ways to save the data, the first that works: a) "Download data" (`Download.zip`, imported as it is, nothing
+  to rename or unpack), b) right-click, "Save link as..." with the proposed name, c) select all and copy from the browser
+
+## 0.77.4
+
+* `guide` (LXCat): starts at the data center https://nl.lxcat.net/data/set_type.php; the database links www.lxcat.net/<name> are
+  no longer printed (they redirect to LXCat's news page)
+
 ## 0.77.3
 
 * LXCat picture, single pages: the color, symbol, line style and legend entry of the process on the overview page ("7 electronic

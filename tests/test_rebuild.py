@@ -67,7 +67,10 @@ def old_file(tmp_path: pathlib.Path) -> pathlib.Path:
 def test_guide(capsys: pytest.CaptureFixture[str], tmp_path: pathlib.Path) -> None:
     lines = guide(Requirement.parse('lxcat/biagi-v7.1+phelps/ar'))
     assert any('Biagi-v7.1, Phelps' in line for line in lines)
-    assert any('https://www.lxcat.net/Biagi-v7.1' in line for line in lines)
+    assert any('https://nl.lxcat.net/data/set_type.php' in line for line in lines)
+    assert not any('www.lxcat.net/' in line for line in lines)  # the old database links only show the news page
+    assert any('not "Biagi (transcription' in line for line in lines)  # LXCat lists two Biagi databases
+    assert any('lxcat/biagi-v7.1/ar' in line for line in guide(Requirement.parse('lxcat/biagi/ar')))
     assert any('Ar II' in line for line in guide(Requirement.parse('nist-asd/levels/arion1')))
     assert any('--custom gec' in line for line in guide(Requirement.parse('custom/gec')))
     assert [spectrum(name) for name in ('Ar', 'ArIon1', 'XeIon2', 'N2Ion1')] == ['Ar I', 'Ar II', 'Xe III', 'N2Ion1']

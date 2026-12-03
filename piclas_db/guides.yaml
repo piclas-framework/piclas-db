@@ -1,22 +1,26 @@
 # Step-by-step download instructions per provider, shown by 'piclas-db guide'.
 # Websites change: the steps describe the current navigation, the downloaded file is always checked by 'piclas-db import'.
-# Placeholders: {databases}, {projectile}, {species}, {file}, {spectrum}, {permlinks} (highlighted in the output: they differ per dataset)
+# Placeholders: {databases}, {projectile}, {species}, {file}, {spectrum} (highlighted in the output: they differ per dataset)
 lxcat:
   name: LXCat (www.lxcat.net)
   terms: >
     LXCat does not allow third parties to redistribute its data. Download the files yourself and cite the databases as given in
     the file ('RECOMMENDED REFERENCE FORMAT').
   steps:
-    - Open https://www.lxcat.net and go to the data center for scattering cross sections (https://fr.lxcat.net/data/set_type.php).
+    - Open the LXCat data center, https://nl.lxcat.net/data/set_type.php (www.lxcat.net only shows the news page; mirrors fr.lxcat.net, us.lxcat.net).
     - Select "Scattering Cross Sections" and press "Next".
     - "Deselect all databases (minus button), then select: {databases}. Press \"Next\"."
     - "Select the species. They are grouped by projectile: first {projectile} (electron scattering; ions such as Ar+, He+, Xe+ are
       the ion data of a database), then the target {species}. Press \"Next\"."
     - Keep all processes selected (or select the ones you need) and press "Next".
-    - "Download the data in text format (\"Download data\") into an empty folder, e.g. ~/Downloads/lxcat. If the zip download
-      fails: open the data in the browser, select all (Ctrl+A), copy, and save it in that folder as {file} (XML: the same name
-      with .xml). Database, projectile, target and the date of the download: import takes the retrieval date from the name."
-    - "Database pages: {permlinks}"
+    - "Save the data in an empty folder, e.g. ~/Downloads/lxcat, in one of three ways (the first that works):\n
+      a) \"Download data\": the browser saves Download.zip (the next one Download (1).zip, ...). Keep the ZIP as it is: import
+      reads the TXT and XML inside (and checks that they agree), the PNG is ignored, and the store names the file by database and
+      species, so there is nothing to rename or unpack. An unpacked copy (Download/Cross section.txt, .xml) is skipped.\n
+      b) Right-click the link to the text format, \"Save link as...\", name {file}.\n
+      c) Open the data in the browser, select all (Ctrl+A), copy, and save it as {file} (XML: the same name with .xml).\n
+      For b) and c) the name carries database, projectile, target and the date of the download: import takes the retrieval date
+      from it if the file has none (\"Generated on\")."
 nist-asd:
   name: NIST Atomic Spectra Database, energy levels (https://physics.nist.gov/asd)
   terms: >

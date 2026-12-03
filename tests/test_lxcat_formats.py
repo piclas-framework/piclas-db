@@ -155,7 +155,7 @@ def test_growing_downloads(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture
     assert main(['import', str(tmp_path / 'first.txt'), '--store', str(store)]) == 0
     capsys.readouterr()
     assert main(['import', str(tmp_path / 'later.txt'), '--store', str(store)]) == 0
-    assert '1 new process(es), 0 with a newer or other update time, 0 already in the store' in capsys.readouterr().out
+    assert '1 new process(es), 0 already in the store (identical)' in capsys.readouterr().out
 
     recipe = tmp_path / 'recipe.yaml'
     recipe.write_text('cross_sections:\n  - source: lxcat\n    database: Test-A\n    species: e / Ar\n    processes: [Elastic, Ionization]\n')
@@ -185,10 +185,14 @@ def test_growing_downloads(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture
 
     # the same process and update time with other data: conflict
     (tmp_path / 'conflict.txt').write_text(part('ionization', '25 Jun 2026').replace('3.0e-20', '3.3e-20'))
-    assert main(['import', str(tmp_path / 'conflict.txt'), '--store', str(store)]) == 0
     capsys.readouterr()
-    assert main(['build', str(recipe), '-o', str(output), '--store', str(store), '--offline', '--force']) == 1
-    assert 'differs between downloads with the same update time' in capsys.readouterr().out
+    assert main(['import', str(tmp_path / 'conflict.txt'), '--store', str(store)]) == 1  # refused at import (per process)
+    assert 'already in the store with the same update time but other numbers' in capsys.readouterr().out
+
+    # nothing new: all processes of the file are in the store with the same numbers
+    (tmp_path / 'again.txt').write_text(part('elastic', '26 Jun 2026'))
+    assert main(['import', str(tmp_path / 'again.txt'), '--store', str(store)]) == 0
+    assert 'nothing new, all 1 process(es) already in the store' in capsys.readouterr().out
 
     # an expected process that was never downloaded
     recipe.write_text('cross_sections:\n  - source: lxcat\n    database: Test-A\n    species: e / Ar\n    processes: [Excitation]\n')
@@ -196,4 +200,44 @@ def test_growing_downloads(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture
     assert "no process 'Excitation'" in capsys.readouterr().out
     recipe.write_text('cross_sections:\n  - source: lxcat\n    species: e / Ar\n')
     assert main(['build', str(recipe), '-o', str(output), '--store', str(store), '--offline', '--force']) == 1  # database required
-    assert len(Store(store).entries()) == 5
+    assert len(Store(store).entries()) == 4  # first, later, full, update; not the conflict and not the file with nothing new
+
+
+def test_one_file_or_several_now_and_later(tmp_path: pathlib.Path) -> None:
+    """Biagi-v7.1 + Phelps for Ar as one download, or one file per database imported at different times: with source lxcat the
+    builds are identical (the lookup is per process, not per file)"""
+    head, rest = XML.split('<Database name="Test-A', 1)
+    part_a, part_b = rest.split('<Database name="Test-B', 1)
+    only_a = head + '<Database name="Test-A' + part_a + '</lxcat>\n'
+    only_b = head + '<Database name="Test-B' + part_b
+    for name, text in (('both.xml', XML), ('lxcat-test-a-e-ar.xml', only_a), ('lxcat-test-b-e-ar.xml', only_b)):
+        (tmp_path / name).write_text(text)
+    recipe = tmp_path / 'recipe.yaml'
+    recipe.write_text(RECIPE.format(source='lxcat'))
+    built = []
+    for store, imports in (('one', [['both.xml']]), ('several', [['lxcat-test-a-e-ar.xml', 'lxcat-test-b-e-ar.xml']]), ('later', [['lxcat-test-b-e-ar.xml'], ['lxcat-test-a-e-ar.xml']])):
+        for files in imports:  # 'later': one import now, the other some time later
+            assert main(['import', *(str(tmp_path / name) for name in files), '--store', str(tmp_path / store)]) == 0
+        output = tmp_path / f'{store}.h5'
+        assert main(['build', str(recipe), '-o', str(output), '--store', str(tmp_path / store), '--offline']) == 0
+        built.append(datasets_of(output))
+    assert len(built[0]) == 3 and built[0] == built[1] == built[2]
+
+
+def test_database_name_exact_before_prefix(tmp_path: pathlib.Path) -> None:
+    """LXCat has "Biagi" and "Biagi-v7.1": database Biagi selects the first, Biagi-v7.1 the second (not ambiguous)"""
+    store = tmp_path / 'store'
+    renamed = {'v71.xml': ('Test-A', 'Biagi-v7.1'), 'plain.xml': ('Test-A', 'Biagi')}
+    for name, (old, new) in renamed.items():
+        text = XML.split('<Database name="Test-B', maxsplit=1)[0].replace(f'name="{old} (version 1)" id="{old}"', f'name="{new} database" id="{new}"').replace(f'- {old} database', f'- {new} database') + '</lxcat>\n'
+        if new == 'Biagi':
+            text = text.replace('2.000000e-20', '2.200000e-20')
+        (tmp_path / name).write_text(text)
+        assert main(['import', str(tmp_path / name), '--store', str(store)]) == 0
+    for database, value in (('Biagi', 2.2e-20), ('Biagi-v7.1', 2.0e-20)):
+        recipe = tmp_path / 'recipe.yaml'
+        recipe.write_text(f'cross_sections:\n  - source: lxcat\n    database: {database}\n    species: e / Ar\n')
+        output = tmp_path / f'{database}.h5'
+        assert main(['build', str(recipe), '-o', str(output), '--store', str(store), '--offline']) == 0
+        elastic = next(x for x in read_database(output).collision_pairs['Ar-electron'].cross_sections if x.kind.value == 'ELASTIC')
+        assert np.isclose(elastic.data[-1, 1], value)

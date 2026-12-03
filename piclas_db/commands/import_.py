@@ -14,10 +14,12 @@
 # Standard libraries
 # ----------------------------------------------------------------------------------------------------------------------------------
 import argparse
+import dataclasses
 import datetime
 import pathlib
 import re
 import sys
+import time
 from collections.abc import Callable
 from typing import Optional
 
@@ -27,16 +29,17 @@ from typing import Optional
 from piclas_db.literature import papers
 from piclas_db.commands.paper_report import Paper, Reporter, classify
 from piclas_db.commands.paper_review import review
-from piclas_db.common.spinner import Progress
+from piclas_db.common.spinner import Progress, elapsed_text
 from piclas_db.sources.doi import paper_citation
 from piclas_db.sources.same_paper import SamePaper, pages
 from piclas_db.sources.identify import IdentifyError, identify
 from piclas_db import config, wanted
 from piclas_db.git import GitError
 from piclas_db.resolve import store_status
-from piclas_db.build import lxcat_index
+from piclas_db.lxcat_overlap import Overlap, ProcessIndex, against_store
+from piclas_db.lxcat_overlap import name as process_name
 from piclas_db.sources.lxcat import fingerprint, load_lxcat
-from piclas_db.store import Store, StoreEntry, sha256
+from piclas_db.store import Store, sha256
 from piclas_db.model import Database
 # ==================================================================================================================================
 
@@ -48,7 +51,8 @@ def candidate_files(args: argparse.Namespace) -> list[tuple[pathlib.Path, bool]]
         directory = pathlib.Path(args.source_dir).expanduser()
         if not directory.is_dir():
             raise FileNotFoundError(f'source directory not found: {directory}')
-        files += [(path, False) for path in sorted(directory.rglob('*')) if path.is_file() and not any(part.startswith('.') for part in path.parts)]
+        found = [path for path in directory.rglob('*') if path.is_file() and not any(part.startswith('.') for part in path.parts)]
+        files += [(path, False) for path in sorted(found, key=lambda path: (path.suffix.lower() != '.zip', path))]  # ZIPs first: their unpacked copies are skipped
     return files
 
 
@@ -56,26 +60,21 @@ def parse_date(text: Optional[str]) -> Optional[datetime.date]:
     return datetime.date.fromisoformat(text) if text else None
 
 
-def lxcat_news(store: Store, entry: StoreEntry) -> str:
-    """What a new LXCat download adds to the processes already in the store (downloads grow: Elastic first, Ionization later)"""
-    known: dict[tuple[str, str, str], set[str]] = {}
-    for process, _, other in lxcat_index(store):
-        if other.relative != entry.relative:
-            database, species, name, updated = fingerprint(process)
-            known.setdefault((database, species, name), set()).add(updated)
-    new = updated_count = present = 0
-    for process in load_lxcat(entry.path).processes:
-        database, species, name, updated = fingerprint(process)
-        if (database, species, name) not in known:
-            new += 1
-        elif updated not in known[(database, species, name)]:
-            updated_count += 1
-        else:
-            present += 1
-    return f'{new} new process(es), {updated_count} with a newer or other update time, {present} already in the store'
-
-
 DATABASES: dict[str, Database] = {}  # --compare database, read once per run
+
+
+def draw_pictures(paths: list[pathlib.Path], compare: Optional[str], failed: int) -> None:
+    """import -n, after all files were checked: the LXCat pictures, only when no file failed (the pictures of a failed dry run would
+    show data that is not going to be imported)"""
+    from piclas_db.common.style import marked, styled  # noqa: PLC0415
+
+    print()
+    if failed:
+        print(marked(f'pictures not drawn: {failed} file(s) failed; they are drawn when all files pass (fix the errors and run the dry run again)', 'check'))
+        return
+    print(styled(f'Pictures of the {len(paths)} LXCat file(s) (all files passed):', 'heading'))
+    for path in paths:
+        print(lxcat_picture(path, compare))
 
 
 def lxcat_picture(path: pathlib.Path, compare: Optional[str]) -> str:
@@ -88,12 +87,15 @@ def lxcat_picture(path: pathlib.Path, compare: Optional[str]) -> str:
 
     progress = Progress(1)
     with progress.step(0, f'{path.name}: reading'):
-        download = lxcat_database(load_lxcat(path), str(path))
+        file = load_lxcat(path)
+        names = list(dict.fromkeys(process.database for process in file.processes))  # in the order of the file
+        download = [lxcat_database(dataclasses.replace(file, processes=[process for process in file.processes if process.database == name]), str(path)) for name in names]
         if compare and compare not in DATABASES:
             DATABASES[compare] = read_database(compare)
     database = DATABASES.get(compare) if compare else None
+    started = time.monotonic()
     picture, count, shown = lxcat_pdf(pathlib.Path(f'{path.stem}.check.pdf').resolve(), download, database, progress)
-    text = styled(f'      picture: {picture} ({count} cross-section(s): all of a collision pair together on one page, then each on its own', 'quiet')
+    text = styled(f'  {path.name}: {picture} ({count} cross-section(s): all of a collision pair together on one page, then each on its own; drawn in {elapsed_text(time.monotonic() - started)}', 'quiet')
     if database is not None:
         text += styled(f', {shown} with the dataset of {compare} beside it)', 'quiet')
         if shown < count:
@@ -101,6 +103,96 @@ def lxcat_picture(path: pathlib.Path, compare: Optional[str]) -> str:
     else:
         text += styled(', add --compare SpeciesDatabase.h5 to draw its datasets beside them)', 'quiet')
     return text
+
+
+def overlap_lines(overlap: Overlap) -> str:
+    """What an LXCat file adds to the store, the new and updated processes by name"""
+    lines = [f'           {overlap.summary()}']
+    lines += [f'             new:     {process_name(key)}' for key in overlap.new[:8]]
+    if len(overlap.new) > 8:
+        lines.append(f'             ... and {len(overlap.new) - 8} more')
+    lines += [f'             updated: {process_name(key)} ({stored} -> {key[3]})' for key, stored in overlap.updated[:8]]
+    return '\n'.join(lines)
+
+
+def preference(path: pathlib.Path) -> tuple[bool, bool, bool, str]:
+    """Which of several files with the same LXCat data is imported: a ZIP (TXT and XML, checked against each other), then a file
+    named with its date (lxcat-...-YYYY-MM-DD.txt: the retrieval date), then TXT before XML"""
+    return (path.suffix.lower() != '.zip', re.search(r'\d{4}-\d{2}-\d{2}', path.name) is None, path.suffix.lower() != '.txt', str(path))
+
+
+def survey(files: list[tuple[pathlib.Path, bool]], args: argparse.Namespace) -> tuple[dict[pathlib.Path, str], int]:
+    """All files considered for import, listed before anything is imported: LXCat files with the same processes (Download.zip,
+    its unpacked Cross section.txt and .xml, a copy saved under another name) are imported once, the others marked as ignored.
+    Returns the files to leave out (with the reason) and the number of LXCat files whose copies disagree (errors)"""
+    from piclas_db.common.style import marked, styled  # noqa: PLC0415
+    from piclas_db.sources.lxcat import compare  # noqa: PLC0415
+
+    directory = pathlib.Path(args.source_dir).expanduser() if args.source_dir else None
+    shown = {path: str(path.relative_to(directory)) if directory and path.is_relative_to(directory) else str(path) for path, _ in files}
+    notes: dict[pathlib.Path, tuple[str, str]] = {}  # path -> (role, text)
+    contents: dict[pathlib.Path, frozenset[tuple[str, str, str, str]]] = {}  # LXCat file -> its processes
+    for path, explicit in files:
+        if not path.is_file():
+            notes[path] = ('error', 'file not found')
+            continue
+        if path.name.endswith('.check.pdf'):  # a picture of an earlier dry run, drawn in the current directory
+            notes[path] = ('quiet', 'picture of a dry run (import -n): ignored')
+            continue
+        try:
+            identified = identify(path, species=args.species, custom=args.custom)
+        except IdentifyError as e:
+            notes[path] = ('error', str(e)) if explicit else ('quiet', 'not LXCat, NIST ASD or a known format: ignored (--custom NAME to store other data)')
+            continue
+        if identified.provider == 'lxcat' and identified.kind == 'cross-sections':
+            processes = load_lxcat(path).processes
+            contents[path] = frozenset(fingerprint(process) for process in processes)
+            notes[path] = ('ok', f'LXCat {identified.dataset}, {len(processes)} process(es)')
+        else:
+            notes[path] = ('ok', f'{identified.provider} {identified.kind}: {identified.dataset}')
+    leave_out: dict[pathlib.Path, str] = {}
+    conflicts = 0
+    copies: dict[pathlib.Path, int] = {}  # chosen file -> files left out because their data are in it
+    parts: dict[pathlib.Path, list[pathlib.Path]] = {}  # chosen file -> smaller files whose processes are all in it
+    chosen: list[pathlib.Path] = []  # largest downloads first; a file whose processes are all in a chosen one is a copy or a part of it
+    for path in sorted(contents, key=lambda path: (-len(contents[path]), preference(path))):
+        container = next((other for other in chosen if contents[path] <= contents[other]), None)
+        if container is None:
+            chosen.append(path)
+            continue
+        shared = [difference for difference in compare(load_lxcat(container), load_lxcat(path)) if not difference.startswith('only in')]
+        if shared:  # the same processes with other numbers: not a copy
+            notes[path] = ('error', f'processes also in {shown[container]} but with other data: {shared[0]}')
+            conflicts += 1
+        elif contents[path] == contents[container]:
+            notes[path] = ('check', f'the same data as {shown[container]}: ignored')
+        else:
+            notes[path] = ('check', f'all {len(contents[path])} process(es) are also in {shown[container]} (part of that download): ignored')
+        leave_out[path] = notes[path][1]
+        copies[container] = copies.get(container, 0) + 1
+        if contents[path] != contents[container]:
+            parts.setdefault(container, []).append(path)
+    for path, number in copies.items():
+        if number:
+            notes[path] = ('ok', notes[path][1] + f' (this one; {number} other file(s) with its data ignored)')
+    details: dict[pathlib.Path, list[str]] = {}  # processes of a download that none of its smaller parts has (e.g. not selected there)
+    for path, smaller in parts.items():
+        only = sorted(contents[path] - set().union(*(contents[part] for part in smaller)))
+        if only:
+            details[path] = [f'{len(only)} process(es) only in {shown[path]}, in none of the {len(smaller)} smaller file(s):'] + [f'  {process_name(key)}' for key in only]
+    for path, _ in files:
+        if notes.get(path, ('', ''))[0] == 'quiet':
+            leave_out[path] = notes[path][1]
+    print(styled(f'Files considered ({len(files)})' + (f' in {directory}' if directory else '') + ':', 'heading'))
+    width = min(max((len(name) for name in shown.values()), default=0), 60)
+    for path, _ in files:
+        role, text = notes.get(path, ('quiet', ''))
+        line = f'{shown[path]:<{width}}  {text}'
+        print('  ' + (styled(f'- {line}', 'quiet') if role == 'quiet' else marked(line, role)))
+        for detail in details.get(path, []):
+            print(styled(f'      {detail}', 'quiet'))
+    print()
+    return leave_out, conflicts
 
 
 def importer(store: Store, by: Optional[str], same_papers: Optional[SamePaper]) -> Callable[[pathlib.Path, Paper], str]:
@@ -164,7 +256,16 @@ def run(args: argparse.Namespace) -> int:
     same_papers: Optional[SamePaper] = None  # stored papers with their texts, read once per run
     taken: set[str] = set()  # keys given to papers of this run
     progress = Progress(len(files)) if papers_mode else None
+    leave_out: dict[pathlib.Path, str] = {}
+    if not papers_mode:
+        leave_out, conflicts = survey(files, args)
+        failed += conflicts
+    process_index: Optional[ProcessIndex] = None  # LXCat processes in the store, read at the first LXCat file
+    pictures: list[pathlib.Path] = []  # import -n: LXCat files to draw once all files have passed
     for number, (path, explicit) in enumerate(files):
+        if path in leave_out:
+            skipped += 1
+            continue
         if not path.is_file():
             if reporter:
                 reporter.add(Paper(file=str(path), status='error', message='file not found'), None)
@@ -236,6 +337,22 @@ def run(args: argparse.Namespace) -> int:
                 print(f'  exists   {path} -> {duplicate.relative}')
             existing += 1
             continue
+        overlap = None
+        if identified.provider == 'lxcat' and identified.kind == 'cross-sections':  # per process against the store
+            if process_index is None:
+                process_index = ProcessIndex.of(store)
+            overlap = against_store(process_index, load_lxcat(path))
+            if overlap.conflicts:
+                print(f'  ERROR    {path}: {len(overlap.conflicts)} process(es) already in the store with the same update time but other numbers:')
+                for conflict in overlap.conflicts[:5]:
+                    print(f'             {conflict}')
+                print('           not imported: find out which download is right (LXCat time machine), remove the wrong one (piclas-db store --check)')
+                failed += 1
+                continue
+            if overlap.nothing_new:
+                print(f'  exists   {path}: nothing new, all {len(overlap.identical)} process(es) already in the store ({", ".join(sorted(overlap.files))})')
+                existing += 1
+                continue
         label = f'{identified.provider}' + (f' {identified.kind}' if identified.kind != identified.provider else '') + f': {identified.dataset}'
         file_retrieved = retrieved
         if identified.retrieved is None and retrieved is None and identified.provider != 'literature':  # papers: date means little
@@ -250,8 +367,10 @@ def run(args: argparse.Namespace) -> int:
                 reporter.add(classify(str(path), identified.dataset, cited, automatic_key=not args.literature), path)
             else:
                 print(f'  would import {path} ({label})')
+                if overlap is not None:
+                    print(overlap_lines(overlap))
                 if identified.provider == 'lxcat' and identified.kind == 'cross-sections':
-                    print(lxcat_picture(path, args.compare))
+                    pictures.append(path)
         else:
             try:
                 entry = store.add(path, identified, retrieved=file_retrieved, by=by)
@@ -270,8 +389,10 @@ def run(args: argparse.Namespace) -> int:
                 found_doi = identified.details.get('doi')
                 for name in wanted.fulfilled(store, identified.dataset, str(found_doi) if found_doi else None):
                     print(f'      wanted list: {name} no longer wanted')
-            if identified.provider == 'lxcat' and identified.kind == 'cross-sections':
-                print(f'           {lxcat_news(store, entry)}')
+            if overlap is not None:
+                print(overlap_lines(overlap))
+                assert process_index is not None
+                process_index.add_file(load_lxcat(entry.path), entry)  # later files of this run are compared with it too
         imported += 1
 
     if reporter:
@@ -289,6 +410,8 @@ def run(args: argparse.Namespace) -> int:
             return 0
     else:
         print(f'{imported} {"would be imported" if args.dry_run else "imported"}, {existing} already in the store, {skipped} skipped, {failed} failed')
+        if pictures:
+            draw_pictures(pictures, args.compare, failed)
     if not args.dry_run and store.root.is_dir():
         print(f'Store: {store_status(store)}')
     return 1 if failed else 0

@@ -20,6 +20,7 @@ k(T_x) per reaction (one page each), every third-body row a curve, the database'
 # Standard libraries
 # ----------------------------------------------------------------------------------------------------------------------------------
 import pathlib
+from dataclasses import dataclass
 from typing import Any, Optional
 
 # ----------------------------------------------------------------------------------------------------------------------------------
@@ -168,6 +169,14 @@ def rates_pdf(record_path: pathlib.Path, record: dict, rows: list, unit: str, da
     return path
 
 
+def set_limits(axis: Any, low: float, high: float) -> None:
+    """y range from the smallest value (at most six decades below the largest) to above the largest; a constant curve or values
+    too small for the arithmetic keep matplotlib's own range (no warning that would break the progress bar)"""
+    bottom, top = max(low, high * 1e-6) / 2, high * 3
+    if np.isfinite(bottom) and np.isfinite(top) and 0 < bottom < top:
+        axis.set_ylim(bottom=bottom, top=top)
+
+
 KIND_COLORS = {'EFFECTIVE': 'black', 'ELASTIC': 'black', 'BACKSCATTER': 'tab:gray', 'ROTATION': 'tab:purple', 'VIBRATION': 'tab:green', 'ELECTRONIC': 'tab:blue', 'REACTION': 'tab:red'}
 THIN_KINDS = ('ROTATION', 'VIBRATION', 'ELECTRONIC')  # many curves each: thin lines
 
@@ -189,11 +198,18 @@ def drawing_order(xsec: Any) -> tuple[int, float, str]:
     return (KIND_ORDER.index(kind) if kind in KIND_ORDER else len(KIND_ORDER), threshold, xsec.key)
 
 
+def lxcat_name(xsec: Any) -> str:
+    """LXCat database of a converted cross-section, from its recommended reference: 'Biagi-v7.1 database, www.lxcat.net, ...'"""
+    reference = xsec.provenance.reference or ''
+    return reference.split(' ', maxsplit=1)[0] if 'lxcat' in reference.lower() else ''
+
+
 def process_label(number: int, xsec: Any) -> str:
-    """Legend entry of a process in the overview: its number, kind and key (threshold or products)"""
+    """Legend entry of a process: its number, LXCat database, kind and key (threshold or products)"""
     kind = xsec.kind.name
     key = '' if xsec.key in (kind, xsec.group) else f' {xsec.key}'
-    return f'{number} {kind.lower()}{key}'[:44]
+    database = lxcat_name(xsec)
+    return f'{number} {database + " " if database else ""}{kind.lower()}{key}'[:56]
 
 
 def process_style(kind: str, index: int, points: int) -> dict[str, Any]:
@@ -208,57 +224,103 @@ def process_style(kind: str, index: int, points: int) -> dict[str, Any]:
     }
 
 
-def styles(cross_sections: list) -> list[dict[str, Any]]:
-    """process_style of every cross-section (in drawing order)"""
+SECTION_LINES = ('--', ':', '-.', (0, (5, 1, 1, 1, 1, 1)))  # one line style per database and collision pair on the overview
+
+
+@dataclass
+class Section:
+    """The cross-sections of one LXCat database and collision pair (e.g. Phelps Ar+ / Ar), with the database's datasets"""
+
+    database: str
+    pair: str
+    cross_sections: list
+    others: dict
+
+    @property
+    def title(self) -> str:
+        return f'{self.database} {self.pair}'.strip()
+
+
+def section_styles(sections: list[Section]) -> list[list[dict[str, Any]]]:
+    """Style of every cross-section: color by kind, a symbol per process of a kind across the whole file (so no two curves look
+    alike), a line style per section; the same on the overview and on the process's own page"""
     seen: dict[str, int] = {}
     result = []
-    for xsec in cross_sections:
-        kind = xsec.kind.name
-        result.append(process_style(kind, seen.get(kind, 0), len(xsec.data)))
-        seen[kind] = seen.get(kind, 0) + 1
+    for number, section in enumerate(sections):
+        styles_of = []
+        for xsec in section.cross_sections:
+            kind = xsec.kind.name
+            style = process_style(kind, seen.get(kind, 0), len(xsec.data))
+            seen[kind] = seen.get(kind, 0) + 1
+            if len(sections) > 1:
+                style['linestyle'] = SECTION_LINES[number % len(SECTION_LINES)]
+            styles_of.append(style)
+        result.append(styles_of)
     return result
 
 
-def overview(pdf: Any, pair_name: str, cross_sections: list, others: dict, database: Optional[Database]) -> None:
-    """All cross-sections of a pair on one page, as LXCat draws them: numbered, each with its own symbol and line style; one color
-    per kind; the database's dataset of the same key wide and pale underneath in the same color"""
+def overview(pdf: Any, name: str, sections: list[Section], styles_of: list[list[dict[str, Any]]], database: Optional[Database]) -> None:
+    """All cross-sections of the download on one page, as LXCat draws them: numbered through the file, each with its own symbol;
+    one color per kind, one line style per database and collision pair; the legend in parts, one per database and pair; the
+    database's dataset of the same key wide and pale underneath in the same color"""
+    from matplotlib.lines import Line2D  # noqa: PLC0415
+
     from piclas_db.compare import matching_key  # noqa: PLC0415
     from piclas_db.plot import plt  # noqa: PLC0415
 
-    figure, axis = plt.subplots(figsize=(11, 6))
-    counts: dict[str, list[int]] = {}  # kind -> [in the download, with a database dataset]
+    total = sum(len(section.cross_sections) for section in sections)
+    figure, axis = plt.subplots(figsize=(12, 6.5))
+    handles: list[Any] = []
+    labels: list[str] = []
+    headers: list[int] = []  # positions of the part headings in the legend
     values: list[float] = []
-    for number, (xsec, style) in enumerate(zip(cross_sections, styles(cross_sections), strict=True), start=1):
-        kind = xsec.kind.name
-        count = counts.setdefault(kind, [0, 0])
-        count[0] += 1
-        data = xsec.data[xsec.data[:, 1] > 0] if len(xsec.data) else xsec.data
-        other = others.get(matching_key(xsec))
-        if other is not None and len(other.data):
-            count[1] += 1
-            positive = other.data[other.data[:, 1] > 0]
-            axis.loglog(positive[:, 0], positive[:, 1], '-', color=style['color'], linewidth=4, alpha=0.25, zorder=1)
-        if len(data):
-            axis.loglog(data[:, 0], data[:, 1], zorder=2, label=process_label(number, xsec), **style)
-            values += [float(np.min(data[:, 1])), float(np.max(data[:, 1]))]
+    lines = []
+    number = 0
+    for section, styles_in in zip(sections, styles_of, strict=True):
+        counts: dict[str, list[int]] = {}
+        headers.append(len(labels))
+        handles.append(Line2D([], [], color='0.3', linewidth=0.9, linestyle=styles_in[0]['linestyle'] if styles_in and len(sections) > 1 else 'none'))  # the section's line style
+        labels.append(section.title)
+        for xsec, style in zip(section.cross_sections, styles_in, strict=True):
+            number += 1
+            kind = xsec.kind.name
+            count = counts.setdefault(kind, [0, 0])
+            count[0] += 1
+            data = xsec.data[xsec.data[:, 1] > 0] if len(xsec.data) else xsec.data
+            other = section.others.get(matching_key(xsec))
+            if other is not None and len(other.data):
+                count[1] += 1
+                positive = other.data[other.data[:, 1] > 0]
+                axis.loglog(positive[:, 0], positive[:, 1], '-', color=style['color'], linewidth=4, alpha=0.25, zorder=1)
+            if len(data):
+                (line,) = axis.loglog(data[:, 0], data[:, 1], zorder=2, **style)
+                handles.append(line)
+                key = '' if xsec.key in (kind, xsec.group) else f' {xsec.key}'
+                labels.append(f'{number} {kind.lower()}{key}'[:44])
+                values += [float(np.min(data[:, 1])), float(np.max(data[:, 1]))]
+        kinds = ', '.join(f'{kind.lower()} {n}' + (f' ({matched} in the database)' if database is not None else '') for kind, (n, matched) in counts.items())
+        lines.append(f'{section.title}: {kinds}')
     if database is not None:
-        axis.plot([], [], '-', color='0.6', linewidth=4, alpha=0.4, label=f'{pathlib.Path(str(database.path)).name} (wide, pale)')
+        headers.append(len(labels))
+        handles += [Line2D([], [], linestyle='none'), Line2D([], [], color='0.6', linewidth=4, alpha=0.4)]
+        labels += ['database', f'{pathlib.Path(str(database.path)).name} (wide, pale)']
     if values:
-        high = max(values)
-        axis.set_ylim(bottom=max(min(values), high * 1e-6) / 2, top=high * 3)
+        set_limits(axis, min(values), max(values))
     axis.set_xlabel('energy (eV)')
     axis.set_ylabel('cross section (m$^2$)')
-    kinds = ', '.join(f'{kind.lower()} {number}' + (f' ({matched} in the database)' if database is not None else '') for kind, (number, matched) in counts.items())
-    axis.set_title(f'{pair_name}: all {len(cross_sections)} cross-section(s) of the download, each on its own on the next pages\n{kinds}', fontsize=9)
+    axis.set_title(f'{name}: all {total} cross-section(s) of the download, each on its own on the next pages\n' + '\n'.join(lines), fontsize=8.5)
     axis.grid(True, which='both', alpha=0.3)
-    entries = len(cross_sections) + (database is not None)
-    axis.legend(fontsize=7 if entries <= 30 else 5.5, ncol=1 + entries // 26, loc='upper left', bbox_to_anchor=(1.01, 1.0), borderaxespad=0)
+    legend = axis.legend(handles, labels, fontsize=7 if len(labels) <= 32 else 5.5, ncol=1 + len(labels) // 30, loc='upper left', bbox_to_anchor=(1.01, 1.0), borderaxespad=0, handlelength=3)
+    for index, text in enumerate(legend.get_texts()):
+        if index in headers:  # part headings: bold on a gray box, with the part's line style in front
+            text.set_fontweight('bold')
+            text.set_bbox({'boxstyle': 'round,pad=0.25', 'facecolor': '0.9', 'edgecolor': '0.55', 'linewidth': 0.6})
     figure.tight_layout()
     pdf.savefig(figure)
     plt.close(figure)
 
 
-def lxcat_pdf(path: pathlib.Path, download: Database, database: Optional[Database] = None, progress: Optional[Any] = None) -> tuple[pathlib.Path, int, int]:
+def lxcat_pdf(path: pathlib.Path, download: Database | list[Database], database: Optional[Database] = None, progress: Optional[Any] = None) -> tuple[pathlib.Path, int, int]:
     """First, per collision pair, all cross-sections on one page (overview); then every cross-section of an LXCat download (as converted for PICLas: pair, kind, key) on its own page, with first, maximum and
     last point labelled; with a database its dataset of the same pair, kind and key underneath. Returns the file, the number of
     cross-sections and how many of them show a database dataset"""
@@ -271,20 +333,30 @@ def lxcat_pdf(path: pathlib.Path, download: Database, database: Optional[Databas
 
     pages = shown = 0
     started = time.monotonic()
-    total = sum(len(pair.cross_sections) + 1 for pair in download.collision_pairs.values())  # pages: overview + one per process
+    downloads = download if isinstance(download, list) else [download]  # one per LXCat database of the file (Biagi-v7.1, Phelps)
+    pairs = [(pair_name, pair) for part in downloads for pair_name, pair in part.collision_pairs.items()]
+    sections = []
+    for pair_name, pair in pairs:
+        others = {matching_key(xsec): xsec for xsec in database.collision_pairs[pair_name].cross_sections} if database is not None and pair_name in database.collision_pairs else {}
+        ordered = sorted(pair.cross_sections, key=drawing_order)
+        sections.append(Section(lxcat_name(ordered[0]) if ordered else '', pair_name, ordered, others))
+    styles_of = section_styles(sections)
+    total = sum(len(section.cross_sections) for section in sections)
     if progress is not None:
-        progress.total = total
-    with PdfPages(path) as pdf:
-        for pair_name, pair in download.collision_pairs.items():
-            others = {matching_key(xsec): xsec for xsec in database.collision_pairs[pair_name].cross_sections} if database is not None and pair_name in database.collision_pairs else {}
-            ordered = sorted(pair.cross_sections, key=drawing_order)
-            if progress is not None:
-                progress.show(pages, f'{pair_name}: overview', started)
-            overview(pdf, pair_name, ordered, others, database)
-            pages += 1
-            for number, (xsec, style) in enumerate(zip(ordered, styles(ordered), strict=True), start=1):
-                if progress is not None:
-                    progress.show(pages, f'{pair_name}: {number} of {len(ordered)}', started)
+        progress.total = total + 1  # pages: the overview and one per process
+    import warnings  # noqa: PLC0415
+
+    with PdfPages(path) as pdf, warnings.catch_warnings():
+        warnings.simplefilter('ignore', UserWarning)  # a warning on stderr would break the progress bar line
+        overview(pdf, path.name.removesuffix('.check.pdf'), sections, styles_of, database)
+        pages += 1
+        if progress is not None:
+            progress.show(pages, 'overview', started)
+        number = 0
+        for section, styles_in in zip(sections, styles_of, strict=True):
+            pair_name, ordered, others = section.pair, section.cross_sections, section.others
+            for xsec, style in zip(ordered, styles_in, strict=True):
+                number += 1
                 data = xsec.data[xsec.data[:, 1] > 0] if len(xsec.data) else xsec.data
                 figure, axis = plt.subplots(figsize=(7, 4.5))
                 if len(data):
@@ -318,16 +390,22 @@ def lxcat_pdf(path: pathlib.Path, download: Database, database: Optional[Databas
                 if len(data):
                     values = np.concatenate([data[:, 1], other.data[other.data[:, 1] > 0, 1]]) if other is not None else data[:, 1]  # both curves in view
                     low, high = float(np.min(values)), float(np.max(values))
-                    axis.set_ylim(bottom=max(low, high * 1e-6) / 2, top=high * 3)
+                    set_limits(axis, low, high)
                 axis.set_xlabel('energy (eV)')
                 axis.set_ylabel('cross section (m$^2$)')
-                axis.set_title(f'{number} of {len(ordered)}: {pair_name} / {xsec.group or xsec.kind.name} / {xsec.key}' + ('' if other is not None or database is None else '  (not in the database)'), fontsize=9)
+                axis.set_title(
+                    f'{number} of {total}: {lxcat_name(xsec)} {pair_name} / {xsec.group or xsec.kind.name} / {xsec.key}'.replace(':  ', ': ')
+                    + ('' if other is not None or database is None else '  (not in the database)'),
+                    fontsize=9,
+                )
                 axis.grid(True, which='both', alpha=0.3)
                 axis.legend(fontsize=8, loc='best')  # two entries: inside, the plot keeps its width
                 figure.tight_layout()
                 pdf.savefig(figure)
                 plt.close(figure)
                 pages += 1
+                if progress is not None:
+                    progress.show(pages, f'{section.title}: {number} of {total}', started)
     if progress is not None:
-        progress.clear()
-    return path, pages - len(download.collision_pairs), shown
+        progress.clear()  # the bar ended at total/total (100 %); the result line follows
+    return path, pages - 1, shown

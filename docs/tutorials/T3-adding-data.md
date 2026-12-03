@@ -39,13 +39,20 @@ piclas-db import --source-dir ~/Downloads --dry-run        # only show what woul
 piclas-db import --source-dir ~/Downloads/lxcat -n --compare SpeciesDatabase.h5   # and draw the LXCat cross-sections
 ```
 
-With `--dry-run`, every LXCat download is also drawn: `<file>.check.pdf` in the current directory, first an overview page per
-collision pair with all cross-sections (numbered, a symbol per process and a color per kind, the database's datasets wide and
+With `--dry-run`, every LXCat download is also drawn: `<file>.check.pdf` in the current directory, first one overview page
+with all cross-sections of the download (legend in parts per database and collision pair) (numbered, a symbol per process and a color per kind, the database's datasets wide and
 pale underneath), then one page per cross-section (titled with its number) as
 PICLas would store it (pair / kind / key), first, maximum and last point labelled; with `--compare` the dataset of the same pair,
 kind and key in that database wide and pale underneath, and pages without one titled "(not in the database)".
 
-A file without a retrieval date in its content (text copied from the browser when LXCat's zip download fails) takes the date from
+Every LXCat process of a new file is also compared with the store: a file with nothing new is not stored, the same process
+with other numbers is refused; `piclas-db store --check` finds files already in the store whose processes are all in other files
+(`store --remove` removes them). Design: [duplicate-data.md](../design/duplicate-data.md).
+
+`import` first lists all files it considers, with what each one is. LXCat files with the same data are imported once (the ZIP,
+then a file named with its date, then TXT before XML), the others are marked as ignored; the pictures of `-n` are drawn after all
+files were checked, and only when none failed. LXCat's `Download.zip` is imported as it is (TXT and XML inside are read and checked against each other; the store names the
+file by database and species); an unpacked copy of it in the same folder is skipped. A file without a retrieval date in its content (text copied from the browser when LXCat's zip download fails) takes the date from
 its name, e.g. `lxcat-phelps-e-co2-2026-12-02.txt` (the name `piclas-db guide` proposes); otherwise give `--retrieved`.
 
 | File | Recognized by | Stored as |
