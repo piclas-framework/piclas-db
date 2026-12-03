@@ -407,7 +407,7 @@ def check_species_table(record: dict, data_path: pathlib.Path, database: Optiona
     """literature add -n of a species parameter table: every row as understood (SI values), with a database each value compared"""
     from piclas_db.common.style import command_line, marked, styled  # noqa: PLC0415
     from piclas_db.readers import read_database  # noqa: PLC0415
-    from piclas_db.species_tables import RELATIVE_TOLERANCE, read_species_table, si_values  # noqa: PLC0415
+    from piclas_db.species_tables import compare, read_species_table, si_values  # noqa: PLC0415
 
     from piclas_db.common.table import Row, render, use_color  # noqa: PLC0415
 
@@ -419,7 +419,7 @@ def check_species_table(record: dict, data_path: pathlib.Path, database: Optiona
     for name in attributes:
         header += [f'{name} table', 'h5'] if database else [name]
     table_rows = []
-    counts = {'match': 0, 'differ': 0, 'missing': 0}
+    counts = {'match': 0, 'rounded': 0, 'differ': 0, 'missing': 0}
     for row in rows:
         values = si_values(record, row)
         entry = species.get(row.species)
@@ -442,10 +442,14 @@ def check_species_table(record: dict, data_path: pathlib.Path, database: Optiona
                 cells += [f'{value:.4g}', '–']
                 colors += [None, 'dim']
                 counts['missing'] += 1
-            elif abs(stored - value) <= RELATIVE_TOLERANCE * abs(value):
+            elif compare(stored, value, name) == 'match':
                 cells += [f'✓ {value:.4g}', f'{stored:.4g}']
                 colors += ['green', 'dim']
                 counts['match'] += 1
+            elif compare(stored, value, name) == 'rounded':
+                cells += [f'≈ {value:.4g}', f'{stored:.4g}']
+                colors += ['yellow', 'yellow']
+                counts['rounded'] += 1
             else:
                 cells += [f'✗ {value:.4g}', f'{stored:.4g}']
                 colors += ['red', 'red']
@@ -454,7 +458,12 @@ def check_species_table(record: dict, data_path: pathlib.Path, database: Optiona
     pairs = tuple(range(2, len(header), 2)) if database else ()  # no line between the table's and the file's value of an attribute
     print('\n'.join(render(header, table_rows, align_right=tuple(range(2, len(header))), color=use_color(), joined=pairs)))
     if database:
-        print(styled(f'{counts["match"]} value(s) match, {counts["differ"]} differ, {counts["missing"]} not in the file (– : the file has no such species or attribute)', 'quiet'))
+        print(
+            styled(
+                f'{counts["match"]} value(s) match, {counts["rounded"]} rounded (≈: the file has the table\'s value rounded to its digits), {counts["differ"]} differ, {counts["missing"]} not in the file (– : the file has no such species or attribute)',
+                'quiet',
+            )
+        )
     print(marked('readable; store it with:', 'ok'))
     print(command_line(f'piclas-db literature add {record_path}', 'stores the table (review pending)'))
     return 0
@@ -604,7 +613,7 @@ def run(args: argparse.Namespace) -> int:
                 attributes = [name.strip() for name in args.species_parameters.split(',') if name.strip()]
                 unknown = [name for name in attributes if name not in ATTRIBUTES]
                 if unknown or not attributes:
-                    raise LiteratureError(f'--species-parameters: PICLas attributes ({", ".join(ATTRIBUTES)}), got {", ".join(unknown) or "none"}')
+                    raise LiteratureError(f'--species-parameters: columns ({", ".join(ATTRIBUTES)}), got {", ".join(unknown) or "none"}')
                 constants = {}
                 for item in args.constant:
                     key, _, value = item.partition('=')

@@ -87,6 +87,7 @@ def explain_species(database: Database, store: Store) -> None:
     checks = species_tables.explain_species(database.species, tables)
     print(rule('/Species', min(shutil.get_terminal_size((200, 24)).columns, 200), heavy=True))
     print(styled(f'{len(database.species)} species compared with {len(tables)} species table(s) (h5 = {pathlib.Path(str(database.path)).name})', 'heading'))
+    print('\n'.join(styled(line, 'quiet') for line in species_tables.INTRO))
     print('\n'.join(species_tables.terminal(checks, sorted(database.species), tables, min(shutil.get_terminal_size((200, 24)).columns, 200))))
     print(styled(species_tables.summary(checks, sorted(database.species)), 'heading'))
     print()

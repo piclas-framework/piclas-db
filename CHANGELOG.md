@@ -3,6 +3,28 @@
 piclas-db starts with version 0.1.0. The minor version (0.x.0) is incremented with each development step until the tool is
 feature complete, which will be released as version 1.0.0. The version is defined in `pyproject.toml` only.
 
+## 0.89.2
+
+* fix: `rebuild --explain`, `/Species` stopped with `KeyError: 'CharaTempVib'` as soon as a table of molecular constants was in the
+  store (the units of the new attributes were missing)
+* species tables: a value of the file that is the table's value rounded to the file's digits (2.6 from 2.618; at least two digits,
+  at most 2 % apart, not Tref) is shown as yellow `≈ value` instead of a red `✗`, in `rebuild --explain` and in `literature add -n
+  --compare`; the summaries count them (`… 8 rounded`); the legend has two lines
+
+## 0.89.1
+
+* `rebuild --explain`, `/Species`: three lines above the table say what is compared; the column headers name each table in full
+  (paper / table, e.g. `bird-1994` over `tablea2-vhs`) and the h5 column with its unit (`h5 [10⁻¹⁰ m]`), so the legend only
+  explains the colours
+* tables (`common/table.py`): headers with several lines (`\n`)
+
+## 0.89.0
+
+* species tables: molecular constants of diatomic molecules (Huber & Herzberg 1979): columns `omega_e` and `B_e` (cm⁻¹) become
+  `CharaTempVib` and `CharaTempRot` (× hc/k = 1.438777 cm K), `D0` (eV, cm⁻¹ or kJ/mol) becomes `Ediss_eV`
+* species tables: the column `alpha` becomes PICLas's `alphaVSS` (before: an attribute `alpha` that PICLas does not read; tables
+  in the store need no change); `rebuild --explain` skips attributes with several values (polyatomic `CharaTempVib`)
+
 ## 0.88.6
 
 * `rebuild --explain`, `/Species`: the legend shows each colour of the table with an example (species cyan, h5 value yellow,

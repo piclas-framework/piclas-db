@@ -93,7 +93,7 @@ def render(headers: list[str], rows: list[Row], width: Optional[int] = None, shr
     without a vertical line to the next one (a pair that belongs together, e.g. a value of the table and of the file)"""
     columns = len(headers)
     width = width or shutil.get_terminal_size((120, 24)).columns
-    natural = [max([1, len(header), *(len(row.cells[index]) for row in rows)]) for index, header in enumerate(headers)]  # an empty column: width 1
+    natural = [max([1, *(len(part) for part in header.split('\n')), *(len(row.cells[index]) for row in rows)]) for index, header in enumerate(headers)]  # an empty column: width 1; a header may have several lines (\n)
     widths = fit_widths(natural, width - (3 * columns + 1), list(range(columns)) if shrinkable is None else shrinkable)
 
     def border(left: str, middle: str, right: str, line: str = '─') -> str:
@@ -101,7 +101,7 @@ def render(headers: list[str], rows: list[Row], width: Optional[int] = None, shr
         return paint(left + ''.join(parts) + right, 'dim', color)
 
     def lines_of(cells: list[str], colors: list[Optional[str]], bold: bool = False, marks: Optional[dict[int, str]] = None) -> list[str]:
-        wrapped = [textwrap.wrap(cell, size, break_long_words=True, break_on_hyphens=False) or [''] for cell, size in zip(cells, widths, strict=True)]
+        wrapped = [[part for piece in cell.split('\n') for part in textwrap.wrap(piece, size, break_long_words=True, break_on_hyphens=False) or ['']] for cell, size in zip(cells, widths, strict=True)]
         out = []
         for line in range(max(len(parts) for parts in wrapped)):
             texts = []

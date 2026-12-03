@@ -507,8 +507,10 @@ yellow pending, red rejected). DOI and citation are separate columns; citations 
 
 Values per species for PICLas species attributes, e.g. the VHS and VSS parameters of Bird 1994 (Tables A1–A3): one row per species
 (PICLas names), one column per attribute. Columns: `dref` (unit in the record, e.g. `1e-10 m`), `Tref` (K), `omega` (PICLas's
-exponent), `viscosity_index` (Bird's ω of μ ∝ T^ω; PICLas's omega = index − 0.5, converted when used), `alpha` (VSS). A value that
-holds for every row (the reference temperature of the table) is a constant of the record.
+exponent), `viscosity_index` (Bird's ω of μ ∝ T^ω; PICLas's omega = index − 0.5, converted when used), `alpha` (VSS, PICLas's
+`alphaVSS`). Molecular constants of diatomic molecules (Huber & Herzberg 1979, ground state X): `omega_e` (ωe, cm⁻¹ →
+`CharaTempVib` = ωe·hc/k), `B_e` (Be, cm⁻¹ → `CharaTempRot` = Be·hc/k), `D0` (D₀⁰, eV, also cm⁻¹ or kJ/mol → `Ediss_eV`); hc/k =
+1.438777 cm K (CODATA 2018). A value that holds for every row (the reference temperature of the table) is a constant of the record.
 
 ```bash
 piclas-db literature template bird-1994 tablea2-vhs --species-parameters dref --constant Tref=273 --page "430 (409)" --table A2 -o bird-1994
@@ -518,12 +520,12 @@ piclas-db literature add bird-1994/tablea2-vhs.extraction.yaml
 ```
 
 `rebuild --explain` compares every species attribute of a database with all species tables in the store (`/Species`: ✓ match within
-0.5 %, ✗ differs with both values, table and row). A recipe takes them with:
+0.5 %, ✗ differs with the value of the table; [rebuild.md](rebuild.md)). A recipe takes them with:
 
 ```yaml
 species_parameters:
   - source: literature/bird-1994/tablea2-vhs
-    attributes: [dref, Tref]      # optional: only these
+    attributes: [dref, Tref]      # optional: only these (column or PICLas name: alpha or alphaVSS, omega_e or CharaTempVib)
     species: [N2, O2, Ar]         # optional: only these rows
 ```
 

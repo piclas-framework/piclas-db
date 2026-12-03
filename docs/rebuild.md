@@ -101,11 +101,12 @@ compares the species attributes: one row per species, per attribute the h5 value
 ✗ with the value of the table; `~` dim: a diameter of a table at another Tref than the file's, not comparable). Only one section: `--section species` (or `cross-sections`, `reactions`).
 
 ```
-┌─────────┬─────────────────────────────────┬──────────────────────────────┐
-│ Species │ dref   1987 1       A2       A3 │ Tref   1987 1   A1   A2   A3 │
-├─────────┼─────────────────────────────────┼──────────────────────────────┤
-│ N2      │ 4.07        ✓   ✗ 4.17   ✗ 4.11 │  273    ✗ 288    ✓    ✓    ✓ │
-└─────────┴─────────────────────────────────┴──────────────────────────────┘
+┌─────────┬──────────────────────────────────────────────────────┐
+│ Species │         dref   bird-1987     bird-1994     bird-1994 │
+│         │ h5 [10⁻¹⁰ m]      table1   tablea2-vhs   tablea3-vss │
+├─────────┼──────────────────────────────────────────────────────┤
+│ N2      │         4.07           ✓        ✗ 4.17        ✗ 4.11 │
+└─────────┴──────────────────────────────────────────────────────┘
 ```
 
 ### Reactions

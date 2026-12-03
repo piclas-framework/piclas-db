@@ -83,7 +83,14 @@ def test_template_add_explain_build(tmp_path: pathlib.Path, monkeypatch: pytest.
     assert '/Species' in out and '/Cross-Sections' in out
     rows = {line.split()[1]: line for line in out.splitlines() if line.startswith(('│ N2', '│ O2'))}
     assert '4.17' in rows['N2'] and '✓' in rows['N2'] and '3.96' in rows['O2'] and '✗ 4.07' in rows['O2']  # dref in 1e-10 m
-    assert 'A2 = bird-1994 (tablea2-vhs)' in out and 'Legend' in out and '✗ 4.17 differs: the value of the table' in out and '2 species, 2 with values in species tables: 3 match, 1 differ' in out
+    assert (
+        'What is compared' in out
+        and 'tablea2-vhs' in out
+        and 'h5 [10⁻¹⁰ m]' in out
+        and 'Legend' in out
+        and '✗ 4.17 differs: the value of the table' in out
+        and '2 species, 2 with values in species tables: 3 match, 1 differ' in out
+    )
     assert main(['rebuild', str(old), '--explain', '--section', 'species', '--color', 'never']) == 0
     out = capsys.readouterr().out
     assert '/Species' in out and '/Cross-Sections' not in out
@@ -110,3 +117,38 @@ def test_other_tref() -> None:
     ]
     assert [other_tref(check, checks) for check in checks] == [False, True, False, False]
     assert summary(checks, ['H2', 'N2']) == '2 species, 2 with values in species tables: 1 match, 2 differ, 1 at another Tref'
+
+
+def test_molecular_constants_and_alpha() -> None:
+    from piclas_db.species_tables import si_values  # noqa: PLC0415
+
+    # Huber & Herzberg 1979, N2 X 1Σg+: ωe 2358.57 cm⁻¹, Be 1.99824 cm⁻¹, D0 9.759 eV (the file: 3393.3 K, 2.87 K, 9.759 eV)
+    row = read_species_table('row,species,omega_e,B_e,D0\nX,N2,2358.57,1.99824,9.759\n')[0]
+    record = {'columns': {'omega_e': {'unit': 'cm-1'}, 'B_e': {'unit': 'cm^-1'}, 'D0': {'unit': 'eV'}}, 'constants': {}}
+    assert si_values(record, row) == pytest.approx({'CharaTempVib': 3393.47, 'CharaTempRot': 2.875, 'Ediss_eV': 9.759}, rel=1e-4)
+    assert factor('D0', 'kJ/mol') == pytest.approx(1.0364e-2, rel=1e-4)
+    vss = read_species_table('row,species,alpha\nN2,N2,1.36\n')[0]
+    assert si_values({'columns': {}, 'constants': {}}, vss) == {'alphaVSS': 1.36}  # PICLas's name
+    with pytest.raises(SpeciesTableError):
+        factor('omega_e', 'K')
+
+
+def test_rounded_and_molecular_columns() -> None:
+    from piclas_db.species_tables import SpeciesCheck, compare, summary, terminal  # noqa: PLC0415
+
+    assert compare(2.6, 2.618) == 'rounded' and compare(2.5, 2.728) == 'differs' and compare(24.0, 24.03) == 'match'
+    assert compare(4.07e-10, 4.0712e-10) == 'match' and compare(6.26, 6.21) == 'differs'
+    assert compare(4.0, 4.07) == 'differs' and compare(300.0, 288.0, 'Tref') == 'differs' and compare(0.2, 0.24) == 'differs'  # not rounding
+    checks = [
+        SpeciesCheck('O2', 'CharaTempVib', 2272.8, 'match', 'huber-1979/ground-states', 'O2 X', 2273.5),
+        SpeciesCheck('O2', 'CharaTempRot', 2.1, 'rounded', 'huber-1979/ground-states', 'O2 X', 2.08),
+        SpeciesCheck('O2', 'Ediss_eV', 5.115, 'match', 'huber-1979/ground-states', 'O2 X', 5.1156),
+    ]
+    import types  # noqa: PLC0415
+
+    from piclas_db.species_tables import StoredTable  # noqa: PLC0415
+
+    table = StoredTable(types.SimpleNamespace(meta={'dataset': 'literature/huber-1979/ground-states'}), {}, [])  # ty: ignore[invalid-argument-type]
+    out = '\n'.join(terminal(checks, ['O2'], [table], 300))  # the attributes of molecular constants have units too (no KeyError)
+    assert 'CharaTempVib' in out and 'h5 [K]' in out and 'h5 [eV]' in out and '≈ 2.08' in out
+    assert summary(checks, ['O2']) == '1 species, 1 with values in species tables: 2 match, 1 rounded, 0 differ'

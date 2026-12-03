@@ -18,7 +18,9 @@ name) and one column per attribute; the record gives the unit of each column and
 # Standard libraries
 # ----------------------------------------------------------------------------------------------------------------------------------
 import csv
+import decimal
 import io
+import math
 import re
 from dataclasses import dataclass, field
 from typing import Optional
@@ -30,14 +32,39 @@ from piclas_db.store import Store, StoreEntry
 # ==================================================================================================================================
 
 LENGTH_UNITS = {'m': 1.0, 'cm': 1.0e-2, 'nm': 1.0e-9, 'a': 1.0e-10, 'å': 1.0e-10, 'angstrom': 1.0e-10, 'pm': 1.0e-12}
-ATTRIBUTES = {  # PICLas attribute -> (unit kind, SI unit); dimensionless attributes have no unit
+WAVENUMBER_UNITS = {'cm-1': 100.0, 'cm^-1': 100.0, '1/cm': 100.0, 'm-1': 1.0, 'm^-1': 1.0, '1/m': 1.0}  # -> 1/m
+ENERGY_UNITS = {'ev': 1.0, 'cm-1': 1.239841984e-4, 'cm^-1': 1.239841984e-4, 'kj/mol': 1.036427230e-2, 'kcal/mol': 4.336410e-2}  # -> eV
+HC_K = 1.438776877e-2  # second radiation constant h c / k in m K (CODATA 2018): characteristic temperature = wavenumber (1/m) * HC_K
+ATTRIBUTES = {  # table column -> (unit kind, SI unit of the column); dimensionless columns have no unit
     'dref': ('length', 'm'),
     'Tref': ('temperature', 'K'),
     'omega': ('dimensionless', ''),
-    'alpha': ('dimensionless', ''),
+    'alpha': ('dimensionless', ''),  # PICLas: alphaVSS
     'viscosity_index': ('dimensionless', ''),  # Bird's omega (mu ~ T^omega): PICLas's omega is viscosity_index - 0.5
+    'omega_e': ('wavenumber', '1/m'),  # vibrational constant (Huber & Herzberg 1979: ωe in cm⁻¹) -> CharaTempVib = ωe h c / k
+    'B_e': ('wavenumber', '1/m'),  # rotational constant (Be in cm⁻¹) -> CharaTempRot = Be h c / k
+    'D0': ('energy', 'eV'),  # dissociation energy from the lowest level (D0⁰) -> Ediss_eV
 }
-CONVERTED = {'viscosity_index': ('omega', -0.5)}  # table column -> (PICLas attribute, offset)
+CONVERTED = {  # table column -> (PICLas attribute, factor, offset) applied to the SI value of the column
+    'viscosity_index': ('omega', 1.0, -0.5),
+    'alpha': ('alphaVSS', 1.0, 0.0),
+    'omega_e': ('CharaTempVib', HC_K, 0.0),
+    'B_e': ('CharaTempRot', HC_K, 0.0),
+    'D0': ('Ediss_eV', 1.0, 0.0),
+}
+ORDER = ['dref', 'Tref', 'omega', 'alphaVSS', 'CharaTempVib', 'CharaTempRot', 'Ediss_eV']  # PICLas attributes in the terminal
+
+
+def target(column: str) -> str:
+    """PICLas attribute of a table column: viscosity_index -> omega, alpha -> alphaVSS, omega_e -> CharaTempVib"""
+    return CONVERTED.get(column, (column, 1.0, 0.0))[0]
+
+
+def convert(column: str, value: float) -> float:
+    _, scale, offset = CONVERTED.get(column, (column, 1.0, 0.0))
+    return value * scale + offset
+
+
 RELATIVE_TOLERANCE = 5.0e-3  # a printed value with 3 digits (4.17) against a converted one
 
 
@@ -54,7 +81,7 @@ class SpeciesRow:
 
 def species_record(attributes: list[str], constants: dict[str, float]) -> dict:
     """Parts of an extraction record for a species parameter table (literature template --species-parameters)"""
-    units = {'length': '1e-10 m', 'temperature': 'K', 'dimensionless': None}
+    units = {'length': '1e-10 m', 'temperature': 'K', 'dimensionless': None, 'wavenumber': 'cm-1', 'energy': 'eV'}
     return {
         'species_table': True,
         'columns': {name: {'unit': units[ATTRIBUTES[name][0]]} for name in attributes},
@@ -68,6 +95,12 @@ def factor(attribute: str, unit: Optional[str]) -> float:
     kind = ATTRIBUTES[attribute][0]
     if kind == 'dimensionless':
         return 1.0
+    if kind in ('wavenumber', 'energy'):
+        units = WAVENUMBER_UNITS if kind == 'wavenumber' else ENERGY_UNITS
+        key = (unit or '').strip().lower().replace('⁻¹', '-1').replace(' ', '')
+        if key not in units:
+            raise SpeciesTableError(f'{attribute}: unknown unit {unit!r} ({", ".join(units)})')
+        return units[key]
     if kind == 'temperature':
         if (unit or 'K').strip() != 'K':
             raise SpeciesTableError(f'{attribute}: unit {unit!r} (only K)')
@@ -137,13 +170,10 @@ def si_values(record: dict, row: SpeciesRow) -> dict[str, float]:
     columns = record.get('columns') or {}
     values = {}
     for name, value in row.values.items():
-        converted = value * factor(name, (columns.get(name) or {}).get('unit'))
-        target, offset = CONVERTED.get(name, (name, 0.0))
-        values[target] = converted + offset  # Bird's viscosity index 0.74 -> PICLas omega 0.24
+        values[target(name)] = convert(name, value * factor(name, (columns.get(name) or {}).get('unit')))  # Bird's index 0.74 -> omega 0.24
     constants = {}
     for name, value in (record.get('constants') or {}).items():  # a constant may be a converted column too (Bird 1987: viscosity index 0.7)
-        target, offset = CONVERTED.get(str(name), (str(name), 0.0))
-        constants[target] = float(value) + offset
+        constants[target(str(name))] = convert(str(name), float(value))
     return {**constants, **values}
 
 
@@ -175,12 +205,31 @@ def stored_species_tables(store: Store) -> list[StoredTable]:
     return tables
 
 
+ROUNDING_LIMIT = 0.02  # at most 2 % apart: a value rounded to two or more digits (2.6 from 2.618); 4 from 4.07 is not "rounded"
+
+
+def rounded_from(stored: float, value: float) -> bool:
+    """True if the stored value is the table's value rounded to the stored value's digits (2.6 from 2.618), with at least two
+    significant digits and at most 2 % apart (300 against 288 or 0.2 against 0.24 are differences, not rounding)"""
+    digits = len(decimal.Decimal(repr(stored)).normalize().as_tuple().digits)  # significant digits as stored: 2.6 -> 2, 3393.3 -> 5
+    if digits < 2 or abs(stored - value) > ROUNDING_LIMIT * abs(value):
+        return False
+    return math.isclose(float(f'{value:.{digits}g}'), stored, rel_tol=1.0e-12, abs_tol=0.0)
+
+
+def compare(stored: float, value: float, attribute: str = '') -> str:
+    """match (within 0.5 %), rounded (the table's value rounded to the stored digits; not for Tref, a condition) or differs"""
+    if abs(stored - value) <= RELATIVE_TOLERANCE * abs(value):
+        return 'match'
+    return 'rounded' if attribute != 'Tref' and rounded_from(stored, value) else 'differs'
+
+
 @dataclass
 class SpeciesCheck:
     species: str
     attribute: str
     value: float  # in the database
-    status: str  # match, differs
+    status: str  # match, rounded, differs
     table: str
     row: str
     expected: float
@@ -197,22 +246,16 @@ def explain_species(species: dict, tables: list[StoredTable]) -> list[SpeciesChe
             for name, expected in si_values(table.record, row).items():
                 if name not in attributes:
                     continue
-                value = float(attributes[name])
-                status = 'match' if abs(value - expected) <= RELATIVE_TOLERANCE * abs(expected) else 'differs'
+                try:
+                    value = float(attributes[name])  # ty: ignore[invalid-argument-type]  (numbers or 1-element arrays of an h5)
+                except (TypeError, ValueError):
+                    continue  # several values (polyatomic CharaTempVib)
+                status = compare(value, expected, name)
                 checks.append(SpeciesCheck(row.species, name, value, status, table.name.removeprefix('literature/'), row.row, expected))
     return checks
 
 
 SCALES = {'dref': (1.0e-10, '10⁻¹⁰ m')}  # attribute -> (factor, unit) of the terminal columns: 4.17 instead of 4.17e-10
-
-
-def label(table: StoredTable, tables: list[StoredTable]) -> str:
-    """Short column label of a table: its table number (A2); with the year if the number has no letter or two references have it
-    (1987 1)"""
-    number = str((table.record.get('source') or {}).get('table') or table.name.rsplit('/', 1)[-1])
-    clashing = [other for other in tables if str((other.record.get('source') or {}).get('table') or '') == number]
-    year = re.search(r'(\d{4})', table.name)
-    return f'{year.group(1)} {number}' if year and (len(clashing) > 1 or not re.search(r'[A-Za-z]', number)) else number
 
 
 TEMPERATURE_DEPENDENT = ('dref',)  # a VHS diameter holds at its Tref: compared with a table at another Tref, it differs anyway
@@ -225,18 +268,22 @@ def other_tref(check: SpeciesCheck, checks: list[SpeciesCheck]) -> bool:
     return any(other.attribute == 'Tref' and other.status == 'differs' and other.species == check.species and other.table == check.table for other in checks)
 
 
+UNITS = {'dref': 'm', 'Tref': 'K', 'CharaTempVib': 'K', 'CharaTempRot': 'K', 'Ediss_eV': 'eV'}  # PICLas attribute -> unit (others dimensionless)
+
+
 def unit_of(name: str) -> str:
-    return SCALES.get(name, (1.0, ATTRIBUTES[name][1]))[1]
+    return SCALES.get(name, (1.0, UNITS.get(name, '')))[1]
 
 
 def species_matrix(checks: list[SpeciesCheck], species: list[str], groups: list[tuple[str, list[str]]], labels: dict[str, str], width: Optional[int]) -> list[str]:
     """One bordered table: a row per species, per attribute the h5 value and a column per table (✓ or ✗ with the table's value)"""
     from piclas_db.common.table import Row, render, use_color  # noqa: PLC0415
 
-    headers, joined, right = ['Species'], [], []
+    headers, joined, right = ['Species\n'], [], []
     for name, keys in groups:
         right.append(len(headers))
-        headers.append(name)
+        unit = unit_of(name)
+        headers.append(f'{name}\nh5' + (f' [{unit}]' if unit else ''))
         for key in keys:
             joined.append(len(headers) - 1)
             right.append(len(headers))
@@ -264,6 +311,9 @@ def species_matrix(checks: list[SpeciesCheck], species: list[str], groups: list[
                 elif check.status == 'match':
                     cells.append('✓')
                     colors.append('green')
+                elif check.status == 'rounded':
+                    cells.append(f'≈ {number(name, check.expected)}')
+                    colors.append('yellow')
                 else:
                     unclear = other_tref(check, checks)
                     cells.append(f'{"~" if unclear else "✗"} {number(name, check.expected)}')
@@ -279,8 +329,8 @@ def terminal(checks: list[SpeciesCheck], species: list[str], tables: list[Stored
     from piclas_db.common.style import styled  # noqa: PLC0415
     from piclas_db.common.table import paint, use_color  # noqa: PLC0415
 
-    labels = {table.name.removeprefix('literature/'): label(table, tables) for table in tables}
-    attributes = [name for name in ['dref', 'Tref', 'omega', 'alpha'] if any(check.attribute == name for check in checks)]
+    labels = {table.name.removeprefix('literature/'): table.name.removeprefix('literature/').replace('/', '\n', 1) for table in tables}  # bird-1994 / tablea2-vhs
+    attributes = [name for name in ORDER if any(check.attribute == name for check in checks)]
     groups = [(name, [key for key in labels if any(check.attribute == name and check.table == key for check in checks)]) for name in attributes]
     if not groups:
         return []
@@ -292,22 +342,31 @@ def terminal(checks: list[SpeciesCheck], species: list[str], tables: list[Stored
             chunks.append([])
         chunks[-1].append(group)
     lines = [line for chunk in chunks for line in species_matrix(checks, species, chunk, labels, width)]
-    legend = ', '.join(f'{label_} = {key.split("/")[0]} ({key.split("/")[-1]})' for key, label_ in labels.items() if any(key in keys for _, keys in groups))
-    units = ', '.join(f'{name} [{unit_of(name)}]' for name in attributes if unit_of(name))
     paint_ = lambda text, color: paint(text, color, use_color())  # noqa: E731
     lines.extend(
         [
-            f'{styled("Legend", "heading")}  {paint_("N2", "cyan")} species, {paint_("4.07", "value")} value in the h5 file ({units})',
-            f'        {paint_("✓", "green")} the same in the table (within 0.5 %)   {paint_("✗ 4.17", "red")} differs: the value of the table   {paint_("~ 4.17", "dim")} a table at another Tref: not comparable',
-            f'{styled("Tables", "heading")}  {legend}',
+            (
+                f'{styled("Legend", "heading")}  {paint_("N2", "cyan")} species   {paint_("4.07", "value")} value in the h5 file   {paint_("✓", "green")} the same in the table (within 0.5 %)'
+                f'   {paint_("✗ 4.17", "red")} differs: the value of the table'
+            ),
+            f'        {paint_("≈ 2.618", "yellow")} the file has the table\'s value rounded (2.6)   {paint_("~ 4.17", "dim")} a table at another Tref: not comparable',
         ]
     )
     return lines
 
 
+INTRO = (
+    'What is compared: each row is a species of the h5 file; per attribute (dref, Tref, omega, ...) the first column is the value in the',
+    'file, each further column one species table in the store (paper / table). A ✓ says the table gives the same value, so the file\'s',
+    'value can come from it (≈: rounded); ✗ shows the value the table gives instead. A row with no ✓ or ≈ in an attribute: no stored',
+    'table explains it.',
+)
+
+
 def summary(checks: list[SpeciesCheck], species: list[str]) -> str:
     covered = {check.species for check in checks}
     differs = sum(check.status == 'differs' for check in checks)
+    rounded = sum(check.status == 'rounded' for check in checks)
     unclear = sum(other_tref(check, checks) for check in checks)
-    text = f'{len(species)} species, {len(covered)} with values in species tables: {len(checks) - differs} match, {differs - unclear} differ'
-    return text + (f', {unclear} at another Tref' if unclear else '')
+    text = f'{len(species)} species, {len(covered)} with values in species tables: {len(checks) - differs - rounded} match'
+    return text + (f', {rounded} rounded' if rounded else '') + f', {differs - unclear} differ' + (f', {unclear} at another Tref' if unclear else '')
