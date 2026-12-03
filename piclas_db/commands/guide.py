@@ -14,12 +14,13 @@
 # Standard libraries
 # ----------------------------------------------------------------------------------------------------------------------------------
 import argparse
+import sys
 
 # ----------------------------------------------------------------------------------------------------------------------------------
 # Local imports
 # ----------------------------------------------------------------------------------------------------------------------------------
 from piclas_db.git import GitError
-from piclas_db.guide import guide
+from piclas_db.guide import guide, menu, overview
 from piclas_db.recipe import RecipeError, load_recipe
 from piclas_db.resolve import Origin, Requirement, resolve
 from piclas_db.store import Store
@@ -43,11 +44,18 @@ def run(args: argparse.Namespace) -> int:
     except (ValueError, RecipeError, GitError) as e:
         print(f'ERROR: {e}')
         return 1
-    if not requirements:
-        print('Give original files (e.g. lxcat/biagi-v7.1/ar, nist-asd/levels/ar) or --recipe')
-        return 1
+    if not requirements:  # no arguments: a menu in a terminal, the list of guided sources otherwise
+        if sys.stdin.isatty() and sys.stdout.isatty():
+            chosen = menu()
+            if chosen is None:
+                return 0
+            requirements = [chosen]
+        else:
+            print('\n'.join(overview()))
+            return 0
     for requirement in requirements:
         print('\n'.join(guide(requirement)))
         print()
-    print('Then check and import the downloads: piclas-db import --source-dir ~/Downloads/lxcat -n, then without -n')
+    if any(requirement.provider == 'lxcat' for requirement in requirements):
+        print('Then check and import the downloads: piclas-db import --source-dir ~/Downloads/lxcat -n, then without -n')
     return 0

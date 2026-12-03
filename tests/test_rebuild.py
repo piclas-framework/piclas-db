@@ -77,7 +77,7 @@ def test_guide(capsys: pytest.CaptureFixture[str], tmp_path: pathlib.Path) -> No
 
     assert main(['guide', 'lxcat/biagi-v7.1/xe']) == 0
     assert 'Xe' in capsys.readouterr().out
-    assert main(['guide']) == 1
+    assert main(['guide']) == 0  # no arguments, not a terminal: the overview of the guided sources
     assert main(['guide', 'nonsense']) == 1
     recipe = tmp_path / 'recipe.yaml'
     recipe.write_text('levels:\n  - source: nist-asd/levels/ar\n    species: Ar\n')
@@ -156,3 +156,32 @@ def test_identify_by_lxcat_header(store: Store, tmp_path: pathlib.Path) -> None:
     derivation = derive(read_database(path), store)
     assert [(selection.database, selection.species) for selection in derivation.recipe.cross_sections] == [('Test-A', 'e / Ar')]
     assert derivation.unresolved == []
+
+
+def test_guide_overview_and_menu(capsys: pytest.CaptureFixture[str]) -> None:
+    """guide without arguments: the guided sources with what can be imported; in a terminal a menu (arrows, Enter)"""
+    import io  # noqa: PLC0415
+
+    from piclas_db.guide import choose, menu, overview  # noqa: PLC0415
+
+    text = '\n'.join(overview())
+    assert 'nifs' in text and 'not allowed in the store' in text and 'swarm and transport data' in text
+    assert main(['guide', '--color', 'never']) == 0  # not a terminal: the overview
+    assert 'Guided sources' in capsys.readouterr().out
+    keys = iter(['down', 'down', 'up', 'enter'])
+    assert choose([('a', 'A'), ('b', 'B'), ('c', 'C')], lambda: next(keys), io.StringIO()) == 'b'
+    assert choose([('a', 'A')], lambda: 'quit', io.StringIO()) is None
+    keys = iter(['up', 'enter'])  # from the first entry up: the last one (nifs)
+    chosen = menu(ask=lambda prompt: '', read=lambda: next(keys))
+    assert chosen is not None and str(chosen) == 'nifs/xe-ionization'
+    out = '\n'.join(guide(chosen))
+    assert 'four weeks' in out and 'Krishnakumar' in out and 'the papers NIFS cites' in out
+
+
+def test_guides_are_text() -> None:
+    """Every capability of guides.yaml is a sentence (a colon in an unquoted YAML item makes it a mapping)"""
+    from piclas_db.guide import guides  # noqa: PLC0415
+
+    for name, provider in guides().items():
+        for item in [*provider.get('imports', []), *provider.get('not_yet', []), *provider.get('steps', [])]:
+            assert isinstance(item, str), (name, item)

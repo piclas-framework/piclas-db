@@ -3,6 +3,27 @@
 piclas-db starts with version 0.1.0. The minor version (0.x.0) is incremented with each development step until the tool is
 feature complete, which will be released as version 1.0.0. The version is defined in `pyproject.toml` only.
 
+## 0.83.2
+
+* `guide nifs/...`: the way into the database: "ENTER" under "NIFS Database Entrance" (https://dbshino.nifs.ac.jp/nifsdb/), log
+  in, choose AMDIS ION (or EXC, REC, DIO, CHART, AMOL, CMOL), search by element, initial and final ionic state, data type, source
+  type, and note the reference of the matching record
+
+## 0.83.1
+
+* `guide` menu: three aligned columns, name, URL and description (with a header line); after the choice the direct command
+  (`piclas-db guide <source>/<dataset>`); guides.yaml: `name`, `url`, `description` per source
+* tests: type of the menu's result checked (ty over the tests)
+
+## 0.83.0
+
+* `guide` without arguments: in a terminal a selection list of the guided sources (arrows or j/k, Enter, q), then what the
+  source offers and a question for the dataset (with an example as default); not in a terminal: the overview of all sources
+* every guide lists what piclas-db reads of the source (✓) and what is not implemented yet (– not yet), e.g. LXCat swarm data
+* new guides: `literature` (papers and books: import, extract, check, store), `atct` (heats of formation, usually fetched), `nifs`
+  (NIFS AMDIS: registered users only, copies may be kept for four weeks, so NIFS files are not stored; the data reach the store
+  through the papers NIFS cites)
+
 ## 0.82.1
 
 * `literature list`: the paper key and extraction names are never cut or wrapped (grep, copy); on a narrow terminal the

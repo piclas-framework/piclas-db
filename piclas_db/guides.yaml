@@ -1,8 +1,18 @@
 # Step-by-step download instructions per provider, shown by 'piclas-db guide'.
 # Websites change: the steps describe the current navigation, the downloaded file is always checked by 'piclas-db import'.
-# Placeholders: {databases}, {projectile}, {species}, {file}, {spectrum} (highlighted in the output: they differ per dataset)
+# Placeholders: {databases}, {projectile}, {species}, {file}, {spectrum}, {dataset} (highlighted in the output: they differ per dataset)
+# Per provider: imports (data piclas-db reads and builds from), not_yet (data of the provider that is not implemented), dataset
+# (what 'piclas-db guide' asks for in the menu, with an example); name, url and description: the columns of the menu
 lxcat:
-  name: LXCat (www.lxcat.net)
+  name: LXCat
+  url: https://nl.lxcat.net
+  description: electron and ion scattering cross-sections (Phelps, Biagi, Hayashi, ...)
+  dataset: {ask: 'databases/target, several databases joined with +', example: biagi-v7.1+phelps/ar}
+  imports:
+    - scattering cross-sections (TXT, XML or the Download.zip; electrons and ions), built into /Cross-Sections
+  not_yet:
+    - swarm and transport data (stored on import, not built into /Diffusion-Coefficients yet)
+    - differential cross-sections, rate coefficients
   terms: >
     LXCat does not allow third parties to redistribute its data. Download the files yourself and cite the databases as given in
     the file ('RECOMMENDED REFERENCE FORMAT').
@@ -22,7 +32,15 @@ lxcat:
       For b) and c) the name carries database, projectile, target and the date of the download: import takes the retrieval date
       from it if the file has none (\"Generated on\")."
 nist-asd:
-  name: NIST Atomic Spectra Database, energy levels (https://physics.nist.gov/asd)
+  name: NIST ASD
+  url: https://physics.nist.gov/asd
+  description: Atomic Spectra Database, energy levels of atoms and ions
+  dataset: {ask: 'levels/species (PICLas name)', example: levels/arion1}
+  imports:
+    - 'energy levels of atoms and atomic ions (also fetched automatically: piclas-db fetch), built into the electronic levels'
+  not_yet:
+    - spectral lines, transition probabilities
+    - 'molecules (not in the ASD; molecular constants: own data)'
   terms: >
     NIST Standard Reference Data are copyrighted by the U.S. Secretary of Commerce; redistribution requires permission. Download
     the levels yourself and cite the database.
@@ -35,8 +53,71 @@ nist-asd:
       (the limit rows stay in the file; build adds the ionization limit as last level, as PICLas expects).
     - "Save the file with the spectrum in its name, e.g. {spectrum_file}.csv, or give the species to import with --species {species}."
 custom:
-  name: own or other data
+  name: Own data
+  url: ''
+  description: own PICLas parameters and other files of your organisation
+  dataset: {ask: 'a name for the data', example: tum-thruster-xe}
+  imports:
+    - own PICLas parameters (export --own-data, a YAML file of species parameters), built into /Species
+    - any other file, stored as it is with --custom NAME (kept as the original; built only when a reader exists)
+  not_yet:
+    - reading other formats of custom files (only stored)
   terms: Make sure you are allowed to store the data in the private repository of your organisation.
   steps:
     - Locate the original file of the data (the file as received, not a converted copy).
     - "Import it with: piclas-db import <file> --custom {dataset} --retrieved YYYY-MM-DD"
+literature:
+  name: Literature
+  url: https://doi.org
+  description: 'papers and books: rate tables, cross-section tables, formulas, figures'
+  dataset: {ask: 'paper key (or a new one, e.g. krishnakumar-1988)', example: man-1987}
+  terms: Store only papers you or your organisation may keep (licence of the publisher); the private store is not public.
+  imports:
+    - "the paper: PDF or DjVu (book scans) with DOI and citation (import --literature)"
+    - "rate tables (Arrhenius parameters): from the text layer, by OCR, or entered by hand with double entry"
+    - "cross-section tables and formulas, figures (vector data of PDFs; raster figures by digitization)"
+  not_yet:
+    - automatic reading of scanned tables without checking (OCR is a reading aid only)
+  steps:
+    - "Get the paper (PDF; DjVu for book scans) through your library."
+    - "Import it: piclas-db import <file>.pdf --literature -n, then without -n (key and DOI found automatically; or --literature {dataset} --doi ...)"
+    - "Extract the data: piclas-db extract {dataset} --page N --table T (--rates for rate tables, --formula, figures), or piclas-db literature template for a table entered by hand"
+    - "Check and store: piclas-db literature add -n <record> --compare SpeciesDatabase.h5, then piclas-db literature add <record>"
+    - "Details and examples: docs/literature.md, tutorial T6 (rate tables)"
+atct:
+  name: ATcT
+  url: https://atct.anl.gov
+  description: Active Thermochemical Tables, heats of formation and masses
+  dataset: {ask: 'species (PICLas name)', example: co2}
+  terms: Cite ATcT (version given in the file) as the source of heats of formation.
+  imports:
+    - heats of formation and masses of species (fetched automatically by piclas-db fetch, or a saved ATcT page)
+  not_yet:
+    - partition functions, other thermochemical tables
+  steps:
+    - "Usually not needed: piclas-db fetch --need {dataset} downloads the ATcT entry."
+    - "By hand: open https://atct.anl.gov, search the species, save the page of the species and import it: piclas-db import <file> -n"
+nifs:
+  name: NIFS
+  url: https://dbshino.nifs.ac.jp
+  description: atomic and molecular numerical databases (AMDIS); through the papers it cites
+  dataset: {ask: 'species or process, e.g. xe-ionization', example: xe-ionization}
+  terms: >
+    Only registered users (NIFS staff and collaborators) may use the databases, for plasma and fusion research; copies are for
+    personal use and may be kept for four weeks (NIFS regulations 2, 3, 6). NIFS files must therefore not be kept in the store.
+  imports:
+    - "the papers NIFS cites (piclas-db guide literature/<key>): NIFS data reach the store that way"
+  not_yet:
+    - "NIFS files: not implemented, and not allowed in the store (copies may be kept for four weeks only)"
+  steps:
+    - "Open https://dbshino.nifs.ac.jp and, under \"NIFS Database Entrance\", click \"ENTER\" (https://dbshino.nifs.ac.jp/nifsdb/). Log in with
+      your NIFS account if asked: the entrance shows only the databases you applied for at the registration."
+    - "Choose the database of the process: AMDIS \"ION\" for ionization by electron impact (EXC excitation, REC recombination, DIO
+      dissociation of molecules; CHART charge transfer by heavy particles, AMOL electron-molecule, CMOL heavy particle-molecule)."
+    - "Search with the simple conditions: Element (e.g. Xe), Initial and Final Ionic State (0 and 1: Xe -> Xe+; 0 and 2: Xe -> Xe2+;
+      1 and 2: Xe+ -> Xe2+), Data type \"Cross Section\", Source type (Experimental, Theoretical or Evaluated); author and year narrow
+      the list. The HELP page of the database explains the additional conditions."
+    - "In the list of records, open the one whose values match SpeciesDatabase.h5 (for {dataset}) and note the reference it cites
+      (authors, journal, volume, page, year): that paper is the source to store."
+    - "Get that paper and import it as literature: piclas-db guide literature/<key> (e.g. Krishnakumar and Srivastava 1988 for Xe ionization)."
+    - "Extract the table or figure of the paper (piclas-db extract), compare with SpeciesDatabase.h5 (literature add -n --compare) and store it."

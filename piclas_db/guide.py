@@ -18,12 +18,15 @@
 import datetime
 import importlib.resources
 import re
+import sys
 from collections.abc import Callable
 from functools import cache
 
 # ----------------------------------------------------------------------------------------------------------------------------------
 # Third-party libraries
 # ----------------------------------------------------------------------------------------------------------------------------------
+from typing import Any, Optional
+
 import yaml
 
 # ----------------------------------------------------------------------------------------------------------------------------------
@@ -103,7 +106,8 @@ def guide(requirement: Requirement) -> list[str]:
 
     provider = guides().get(requirement.provider, guides()['custom'])
     values = placeholders(requirement)
-    lines = [styled(str(requirement), 'heading') + styled(f' ({provider["name"]})', 'quiet')]
+    lines = [styled(str(requirement), 'heading') + styled(f' ({title(provider)})', 'quiet')]
+    lines += capabilities(provider)
     for number, step in enumerate(provider['steps'], start=1):
         first, *more = (' '.join(part.split()) for part in str(step).split('\n') if part.strip())  # \n in a step: sub-items a), b), ...
         lines.append(f'  {number}. {fill(first, values, lambda value: styled(value, "value"))}')
@@ -112,6 +116,105 @@ def guide(requirement: Requirement) -> list[str]:
             lines += [styled(note, 'check') for note in similar(requirement)]
     lines.append(styled(f'  Terms: {" ".join(provider["terms"].split())}', 'quiet'))
     return lines
+
+
+def title(provider: dict) -> str:
+    """'LXCat (https://nl.lxcat.net): electron and ion scattering cross-sections ...'"""
+    url = f' ({provider["url"]})' if provider.get('url') else ''
+    return f'{provider["name"]}{url}: {provider.get("description", "")}'.rstrip(': ')
+
+
+def capabilities(provider: dict) -> list[str]:
+    """What piclas-db reads of a provider (✓) and what it does not read yet (–)"""
+    from piclas_db.common.style import styled  # noqa: PLC0415
+
+    lines = [f'  {styled("✓", "ok")} {item}' for item in provider.get('imports', [])]
+    lines += [styled(f'  – not yet: {item}', 'quiet') for item in provider.get('not_yet', [])]
+    return lines
+
+
+def overview() -> list[str]:
+    """All guided providers with what can be imported and what is not implemented yet"""
+    from piclas_db.common.style import styled  # noqa: PLC0415
+
+    lines = [styled('Guided sources (piclas-db guide <provider>/<dataset>, or piclas-db guide alone in a terminal: a menu)', 'heading')]
+    for key, provider in guides().items():
+        example = (provider.get('dataset') or {}).get('example', 'NAME')
+        lines += ['', styled(f'{key:<11}', 'heading') + f' {title(provider)}' + styled(f'   e.g. piclas-db guide {key}/{example}', 'command')]
+        lines += capabilities(provider)
+    return lines
+
+
+def read_key() -> str:
+    """One key from the terminal without Enter: 'up', 'down', 'enter', 'quit' or the character"""
+    import termios  # noqa: PLC0415
+    import tty  # noqa: PLC0415
+
+    descriptor = sys.stdin.fileno()
+    saved = termios.tcgetattr(descriptor)
+    try:
+        tty.setcbreak(descriptor)
+        key = sys.stdin.read(1)
+        if key == '\x1b':
+            key += sys.stdin.read(2)
+    finally:
+        termios.tcsetattr(descriptor, termios.TCSADRAIN, saved)
+    return {'\x1b[A': 'up', '\x1b[B': 'down', '\n': 'enter', '\r': 'enter', 'q': 'quit', 'k': 'up', 'j': 'down'}.get(key, key)
+
+
+def choose(options: list[tuple[str, ...]], read: Callable[[], str] = read_key, out: Any = None, header: Optional[tuple[str, ...]] = None) -> Optional[str]:
+    """A selection list in the terminal: arrows (or j/k) move, Enter selects, q quits; options are (key, column, ...): the columns
+    are shown aligned (with a header line), the key is returned (or None)"""
+    from piclas_db.common.style import styled  # noqa: PLC0415
+
+    out = out or sys.stdout
+    index = 0
+    rows = [*([header] if header else []), *(option[1:] for option in options)]
+    widths = [max(len(row[column]) for row in rows) for column in range(len(rows[0]))]
+
+    def columns(row: tuple[str, ...]) -> str:
+        return '   '.join(f'{cell:<{width}}' for cell, width in zip(row, widths, strict=True)).rstrip()
+
+    def draw(first: bool) -> None:
+        if not first:
+            out.write(f'\x1b[{len(options)}A')  # back to the first option
+        for number, option in enumerate(options):
+            line = f'{"❯" if number == index else " "} {columns(option[1:])}'
+            out.write('\r\x1b[K' + (styled(line, 'command') if number == index else line) + '\n')
+        out.flush()
+
+    if header:
+        out.write(styled(f'  {columns(header)}', 'quiet') + '\n')
+    draw(True)
+    while True:
+        key = read()
+        if key == 'up':
+            index = (index - 1) % len(options)
+        elif key == 'down':
+            index = (index + 1) % len(options)
+        elif key == 'enter':
+            return options[index][0]
+        elif key in ('quit', '\x1b', '\x03'):
+            return None
+        draw(False)
+
+
+def menu(ask: Callable[[str], str] = input, read: Callable[[], str] = read_key) -> Optional[Requirement]:
+    """piclas-db guide without arguments in a terminal: choose the provider, see what it offers, give the dataset"""
+    from piclas_db.common.style import styled  # noqa: PLC0415
+
+    providers = guides()
+    print(styled('Which source? (arrows or j/k, Enter, q to quit)', 'heading'))
+    key = choose([(name, provider['name'], provider.get('url') or '–', provider.get('description', '')) for name, provider in providers.items()], read, header=('name', 'url', 'description'))
+    if key is None:
+        return None
+    provider = providers[key]
+    print('\n'.join([styled(title(provider), 'heading'), *capabilities(provider)]))
+    print(styled(f'(next time directly: piclas-db guide {key}/<dataset>)', 'quiet'))
+    dataset = provider.get('dataset') or {}
+    answer = ask(f'{dataset.get("ask", "dataset")} [{dataset.get("example", "")}]: ').strip() or str(dataset.get('example', ''))
+    print()
+    return Requirement.parse(f'{key}/{answer}')
 
 
 def fill(text: str, values: dict[str, str], mark: Callable[[str], str] = lambda value: value) -> str:
