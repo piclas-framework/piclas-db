@@ -18,7 +18,9 @@ charge=1). The index of the species with their CAS numbers: https://cccbdb.nist.
 (provider 'cccbdb', dataset = PICLas name in lower case, e.g. 'ch4', 'h3ion1') and gives per species: the vibrational
 fundamentals with their symmetry (whole cm⁻¹ on this page; the degeneracy follows from the symmetry: E, Π ×2; T ×3), the
 rotational constants A, B, C (cm⁻¹, the ground state; one B for a linear molecule), the enthalpy of formation at 298.15 K and the
-references (squib, citation, DOI). Species parameter columns: vib_modes and rot_constants (species_tables.py).
+references (squib, citation, DOI), and the point group of the ground state (column "Conformation" next to the state: TD, C2V,
+DINFH). Species parameter columns: vib_modes, rot_constants, and from the point group symmetry_number (SymmetryFactor) and linear
+(LinearMolec) (species_tables.py).
 """
 
 # ----------------------------------------------------------------------------------------------------------------------------------
@@ -100,6 +102,7 @@ class CCCBDBPage:
     formula: str  # as in the heading, e.g. 'CH4', 'H3+'
     name: str  # e.g. 'Methane'
     state: str  # ground state, e.g. '3B1' (empty: not given)
+    point_group: str = ''  # of the ground state as the page writes it ('TD', 'C2V', 'DINFH'; empty: not given)
     modes: list[tuple[str, str, Optional[str], str]] = field(default_factory=list)  # mode, symmetry, fundamental (cm⁻¹), reference
     rotations: list[tuple[list[Optional[str]], str]] = field(default_factory=list)  # [A, B, C] (cm⁻¹), reference
     heat_298: Optional[str] = None  # kJ/mol
@@ -143,6 +146,8 @@ def parse_cccbdb(text: str) -> CCCBDBPage:
     for table in tables_of(text[: text.find('<div class="box"')] if '<div class="box"' in text else ''):
         if table and table[0] and table[0][0][0] == 'State' and len(table) > 1 and table[1]:
             page.state = table[1][0][0]
+            if len(table[0]) > 1 and table[0][1][0] == 'Conformation' and len(table[1]) > 1:
+                page.point_group = table[1][1][0]
     for row in (row for table in tables_of(section(text, 'Enthalpy')) for row in table):
         if row and row[0][0].startswith('Hfg(298.15K)') and len(row) > 1:
             page.heat_298 = row[1][0] or None
@@ -182,8 +187,33 @@ def download(species: str) -> tuple[str, str]:
     return f'cccbdb-{species.lower()}-exp.html', text
 
 
+def point_group_key(point_group: str) -> str:
+    """'TD', 'Td', 'D∞h', 'D*h', 'DINFH' -> 'TD', 'DINFH' (upper case, infinity as INF)"""
+    return point_group.strip().upper().replace('∞', 'INF').replace('*', 'INF').replace(' ', '')
+
+
+def is_linear(point_group: str) -> Optional[bool]:
+    """Linear molecule: point group C∞v or D∞h (None: no point group)"""
+    key = point_group_key(point_group)
+    return key in ('CINFV', 'DINFH') if key else None
+
+
+def symmetry_number(point_group: str) -> Optional[int]:
+    """Rotational symmetry number σ of a point group (the number of indistinguishable orientations by proper rotation): C1, Ci,
+    Cs, C∞v 1; D∞h 2; Cn, Cnv, Cnh n; Dn, Dnd, Dnh 2n; Sn n/2; T, Td, Th 12; O, Oh 24; I, Ih 60; None: not understood"""
+    key = point_group_key(point_group)
+    fixed = {'C1': 1, 'CI': 1, 'CS': 1, 'CINFV': 1, 'DINFH': 2, 'T': 12, 'TD': 12, 'TH': 12, 'O': 24, 'OH': 24, 'I': 60, 'IH': 60}
+    if key in fixed:
+        return fixed[key]
+    match = re.fullmatch(r'([CDS])(\d+)([VHD]?)', key)
+    if not match or (match.group(1) == 'C' and match.group(3) == 'D') or (match.group(1) == 'S' and match.group(3)):
+        return None
+    n = int(match.group(2))
+    return {'C': n, 'D': 2 * n, 'S': n // 2}[match.group(1)]
+
+
 def species_values(page: CCCBDBPage) -> tuple[dict[str, str], list[str]]:
-    """CSV cells (vib_modes, rot_constants) of a page and notes on what is missing or was chosen"""
+    """CSV cells (vib_modes, rot_constants, symmetry_number, linear) of a page and notes on what is missing or was chosen"""
     cells, notes = {}, []
     vib, rot = page.vib_modes(), page.rot_constants()
     if vib:
@@ -198,4 +228,9 @@ def species_values(page: CCCBDBPage) -> tuple[dict[str, str], list[str]]:
             notes.append(f'{page.species}: {len(page.rotations)} rows of rotational constants, the first taken ({page.rotations[0][1]})')
     else:
         notes.append(f'{page.species}: no experimental rotational constants in CCCBDB')
+    sigma, linear = symmetry_number(page.point_group), is_linear(page.point_group)
+    if sigma is not None and linear is not None:
+        cells['symmetry_number'], cells['linear'] = str(sigma), str(int(linear))
+    else:
+        notes.append(f'{page.species}: point group {page.point_group!r} not understood: no SymmetryFactor, LinearMolec' if page.point_group else f'{page.species}: no point group on the page')
     return cells, notes

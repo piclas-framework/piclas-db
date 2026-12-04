@@ -3,6 +3,98 @@
 piclas-db starts with version 0.1.0. The minor version (0.x.0) is incremented with each development step until the tool is
 feature complete, which will be released as version 1.0.0. The version is defined in `pyproject.toml` only.
 
+## 0.102.0
+
+* `structure: formula` derives also `InteractionID` (1 atom, 2 molecule, 4 electron, 10 atomic ion, 20 molecular ion; PICLas
+  particle_init.f90) and `PreviousState` of every ion (CIon4: CIon3, N2Ion1: N2; read by PICLas as a species name)
+* `rebuild`: the derived recipe sets `charges: name` (ChargeIC = charge × e, exact SI; the electron −e) and names every species of
+  the old file in `species:` (an empty entry `electron:` is allowed), so that the derivations reach species no source creates
+* species tables: `B_e` gives `MomentOfInertia` = h / (8π² c Bₑ) too (diatomic molecules; PICLas computes CharaTRot from it in
+  the quantized rotational model), compared and taken like the other table values
+* `ChargeIC: from the name (+1 e)` in the reference; the rebuild report shows it as derived (`name`)
+
+## 0.101.2
+
+* `rebuild`: the electronic levels that differ in a table of their own, one row per species, in aligned columns: levels in A and
+  B, energies only in A and only in B, sums of the degeneracies in A and B, the energies (a common factor B/A, or how many differ
+  and the largest relative deviation), degeneracies that differ (how many, the first one), the source of the rebuilt levels; with
+  a legend. `compare` keeps these numbers with the difference (`LevelDifference`; `diff --json`: `levels`); the message is unchanged
+
+## 0.101.1
+
+* `rebuild`: the comparison names the sources of the values that differ: the attribute table has two more columns, the source of
+  the old value (what the old file's reference names for the attribute, e.g. `ATcT 1.130`, `NIST CCCBDB`, `own data`) and of the
+  rebuilt value (as in the /Species table: `ATcT 1.228`, `Huber 1979`, `formula`, a rate table such as `Johnston 2014`, or `old
+  file (copied)`); the table of changed datasets has a column `Source (old → rebuilt)`
+* fix: the /Species table took sources from the old file's reference that the copy appends to a rebuilt species (`old file
+  (...): ...`), e.g. `Own` for CH4 `Ediss_eV` instead of `ATcT D0`
+
+## 0.101.0
+
+* `rebuild`: `Ediss_eV` of a polyatomic molecule whose value in the old file no ATcT channel reproduces: the weakest bond (lowest
+  D0 into two species of the file), noted in yellow with all channels; another bond is a choice in the recipe
+  (`dissociation: <A> + <B>`). PICLas uses this value for polyatomic molecules only as a required value, as the upper bound of the
+  temperature search of the analysis (5 Ediss) and for QK dissociation of the molecule (`dsmc_polyatomic_model.f90`,
+  `particle_analyze_tools.f90`, `dsmc_chemical_reactions.f90`); Bird's relaxation model (VibRelaxProb 3) is for diatomic ones
+
+## 0.100.2
+
+* `rebuild`: a legend below every table (overview, /Species, /Cross-Sections, /Reactions, notes, both comparison tables): the
+  colours (store, derived, copied; added, removed, other values; size of a relative difference), the marks of the notes and what
+  the columns count (`legend()` in rebuild_report.py)
+
+## 0.100.1
+
+* `rebuild`: the comparison with the old file in two tables: changes of datasets (only in A or B, numerically different, renamed)
+  with their message; the attribute differences with the old value, the rebuilt value and the relative difference in aligned
+  columns (right-aligned; the path once per entry; the relative difference dim below 0.1 %, yellow below 1 %, red above; values
+  new in the rebuilt file green)
+
+## 0.100.0
+
+* `rebuild`: new terminal output. An overview per top-level group (/Species, /Cross-Sections, /Reactions, /Diffusion,
+  /Surface-Chemistry, all): the items (species attributes and level datasets, cross-sections, reactions, ...) taken from the
+  store, derived by piclas-db (formula, composition, ATcT D0, QK) and copied from the old file, with a coloured bar and the
+  percentages; then per group where each item comes from (species: one row per species, source: attributes; cross-sections:
+  one row per collision pair; reactions: one row per source); the notes (identified, dissociation, regrouped, note) as marked
+  lines; the differences to the old file as a table grouped by kind of change. The original files in one line (count per
+  provider). The last two lines (`Rebuilt …`, `Comparison with the old file: …`) as before
+* fix: `rebuild` copied an old reaction cross-section that it had rebuilt with the products in another order (old files:
+  `REACTION/electron-electron-ArIon1`, rebuilt `ArIon1-electron-electron`): the reaction was in the new file twice. Not copied
+  any more; listed as `regrouped … (the same products in another order) (not copied)`
+
+## 0.99.0
+
+* `Ediss_eV` of polyatomic molecules from ATcT (task 3 of the hand-off): `species: {CH4: {atct: …, dissociation: CH3 + H}}` gives
+  D0 = ΔfH(0 K) of the fragments − ΔfH(0 K) of the molecule (each fragment with `atct:`), named in the reference
+* `rebuild`: for every polyatomic molecule with an ATcT record, the derived recipe lists the channels into two species of the file
+  with their D0; the one channel that reproduces the file's `Ediss_eV` (within 0.01 eV) is taken, otherwise the channels are printed
+  in yellow (`dissociation … choose one with dissociation: <A> + <B> in the recipe`) and the old value is kept
+
+## 0.98.0
+
+* `rebuild`: the derived recipe uses the ATcT records in the store: every species that one of them matches (formula, charge, heat
+  of formation within the tolerance of `atct map`) gets `atct: <ID>` in `species:`, so `HeatOfFormation_K` and `MassIC` come from
+  the record (TN 1.228) instead of the old file. Before, the records stored in step 7.2 were not used by `rebuild` at all (only
+  by a hand-written recipe with the entries of `atct map --recipe-out`). Species with several close records or none are listed in
+  the recipe comments. The derived recipe now writes its `species:` section
+
+## 0.97.1
+
+* `structure: formula`: diatomic molecules get only `SymmetryFactor` (0.97.0 added `NumOfAtoms`, `PolyatomicMol`, `LinearMolec`
+  too, which SpeciesDatabase.h5 does not have for them: 43 attributes only in the rebuilt file)
+
+## 0.97.0
+
+* structure attributes derived (task 2 of the hand-off): recipe option `structure: formula` (a derived recipe of `rebuild` sets
+  it): `SymmetryFactor` of diatomic molecules and molecular ions, 2 (homonuclear) or 1 (heteronuclear); `NumOfAtoms` and
+  `PolyatomicMol` 1 of polyatomic ones (as SpeciesDatabase.h5 has them: PICLas reads them only for polyatomic molecules); the
+  reference names it (`SymmetryFactor: from the formula (homonuclear)`)
+* CCCBDB pages: the point group of the ground state (column "Conformation" next to the state: TD, C2V, DINFH) gives two new species
+  table columns, `symmetry_number` → `SymmetryFactor` (σ: Td 12, D3h 6, C2v 2, D∞h 2, C∞v 1, Dnh 2n, ...) and `linear` →
+  `LinearMolec` (C∞v, D∞h); compared in `rebuild --explain --section species` and taken by the rebuild where they match the file,
+  like the other CCCBDB values; polyatomic molecules without a point group are named in a note
+
 ## 0.96.5
 
 * `build`/`rebuild`: an LXCat process name that a database has twice (Phelps N2: `E + N2 -> E + N2(rot), Excitation`, once in the

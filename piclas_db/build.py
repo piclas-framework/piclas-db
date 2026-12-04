@@ -46,6 +46,7 @@ from piclas_db.reference import CM_TO_K, EV_TO_K
 from piclas_db.resolve import Origin, Requirement, Resolution
 from piclas_db.schema import Schema
 from piclas_db.sources.identify import database_slug
+from piclas_db.sources.atct import ATcTSpecies
 from piclas_db.sources.lxcat import LXCatFile, LXCatProcess, canonical_parameters, canonical_process, fingerprint, load_lxcat
 from piclas_db.sources.nist import parse_nist_levels
 from piclas_db.sources.own import LEVEL_KEYS, level_array
@@ -522,7 +523,7 @@ def build(recipe: Recipe, resolutions: list[Resolution], allow_unreviewed: bool 
         own_files.append((entry, parse_own_data(entry.path.read_text(encoding='utf-8'))))
     for name, attributes in recipe.species.items():
         species = database.species.setdefault(name, Species(name=name))
-        own = {key: value for key, value in (attributes or {}).items() if key != 'atct'}
+        own = {key: value for key, value in (attributes or {}).items() if key not in ('atct', 'dissociation')}
         if own:
             # values in the recipe are not in the store: fine for tests, but the data belong into an own-data file
             report.notes.append(f'{name}: {", ".join(sorted(own))} written in the recipe, not in the store (move them into an own-data file)')
@@ -553,9 +554,15 @@ def build(recipe: Recipe, resolutions: list[Resolution], allow_unreviewed: bool 
             add_atct(species, atct_entry, {**own, **{k: v for k, v in (stored[1] if stored else {}).items() if k != 'Reference'}}, report)
         species.attributes.update(own)
         origin = ['own data'] * (stored is not None) + ['ATcT'] * bool((attributes or {}).get('atct')) + ['recipe'] * bool(own)
-        report.added.append(f'/Species/{name} ({", ".join(origin) or "no values"})')
+        if origin:  # a derived recipe names every species of the old file, also those without values from the store
+            report.added.append(f'/Species/{name} ({", ".join(origin)})')
+    add_dissociation(database, recipe, entries, report)
     for parameter_selection in recipe.species_parameters:
         add_species_parameters(database, parameter_selection, entries, report, allow_unreviewed)
+    if recipe.structure == 'formula':  # after species_parameters: the point group of a CCCBDB page takes precedence
+        from piclas_db.derive import derive_structure  # noqa: PLC0415
+
+        derive_structure(database, recipe.species, report.notes)
     if recipe.masses == 'composition' or recipe.charges == 'name':
         from piclas_db.derive import derive_charges, derive_masses  # noqa: PLC0415
 
@@ -568,6 +575,40 @@ def build(recipe: Recipe, resolutions: list[Resolution], allow_unreviewed: bool 
         report.added.append(f'/Reactions/{name} (from the recipe)')
     add_reactions(database, recipe, entries, report, allow_unreviewed)
     return database, report
+
+
+def add_dissociation(database: Database, recipe: Recipe, entries: dict[str, Optional[StoreEntry]], report: BuildReport) -> None:
+    """Ediss_eV of the species with 'dissociation: A + B' in the recipe: D0 from the ATcT enthalpies of formation at 0 K of the
+    molecule and the fragments (each with 'atct:' in the recipe); a value of Ediss_eV in the recipe takes precedence"""
+    from piclas_db.derive import dissociation_energy  # noqa: PLC0415
+    from piclas_db.recipe import atct_requirement  # noqa: PLC0415
+    from piclas_db.sources.atct import parse_atct  # noqa: PLC0415
+
+    def record(name: str) -> Optional[ATcTSpecies]:
+        atct_id = (recipe.species.get(name) or {}).get('atct')
+        entry = entries.get(str(atct_requirement(str(atct_id)))) if atct_id else None
+        return parse_atct(entry.path.read_text(encoding='utf-8'))[0] if entry is not None else None
+
+    for name, attributes in recipe.species.items():
+        channel = (attributes or {}).get('dissociation')
+        if not channel or 'Ediss_eV' in attributes:
+            continue
+        fragments = [part.strip() for part in str(channel).split('+') if part.strip()]
+        records = [record(item) for item in [name, *fragments]]
+        missing = [item for item, found in zip([name, *fragments], records, strict=True) if found is None]
+        if missing:
+            raise BuildError(f'species/{name}: dissociation {channel}: no ATcT record for {", ".join(missing)} (atct: <ID> in species:)')
+        molecule, parts = records[0], records[1:]
+        assert molecule is not None
+        energy = dissociation_energy(molecule, [item for item in parts if item is not None])
+        if energy is None:
+            report.notes.append(f'{name}: dissociation {channel}: an ATcT record without enthalpy of formation at 0 K, no Ediss_eV')
+            continue
+        species = database.species.setdefault(name, Species(name=name))
+        species.attributes['Ediss_eV'] = energy
+        reference = f'Ediss_eV: D0 of {name} -> {" + ".join(fragments)} from the enthalpies of formation at 0 K, ATcT {molecule.version}'
+        species.provenance.reference = '; '.join(filter(None, [species.provenance.reference, reference]))
+        report.added.append(f'/Species/{name}: Ediss_eV ({channel}, ATcT)')
 
 
 def add_species_parameters(database: Database, selection: SpeciesParameterSelection, entries: dict[str, Optional[StoreEntry]], report: BuildReport, allow_unreviewed: bool) -> None:

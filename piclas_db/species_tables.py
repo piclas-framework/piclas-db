@@ -58,9 +58,11 @@ ATTRIBUTES = {  # table column -> (unit kind, SI unit of the column); dimensionl
     'rot_constants': ('wavenumber', '1/m'),  # several values: rotational constants A B C (one B for linear molecules)
     'dfH_298': ('molar_energy', 'kJ/mol'),  # enthalpy of formation at 298.15 K, ion convention (as ATcT) -> HeatOfFormation_K
     'dfH_298_electron': ('molar_energy', 'kJ/mol'),  # the same in the thermal electron convention (NIST-JANAF ions)
+    'symmetry_number': ('dimensionless', ''),  # rotational symmetry number σ of the point group (CCCBDB) -> SymmetryFactor
+    'linear': ('dimensionless', ''),  # 1: linear molecule (point group C∞v, D∞h) -> LinearMolec
 }
 LIST_COLUMNS = ('vib_modes', 'rot_constants')  # cells with several numbers separated by spaces, 'value x n' for n equal ones
-ORDER = ['dref', 'Tref', 'omega', 'alphaVSS', 'CharaTempVib', 'CharaTempRot', 'MomentOfInertia', 'Ediss_eV', 'HeatOfFormation_K']  # in the terminal
+ORDER = ['dref', 'Tref', 'omega', 'alphaVSS', 'CharaTempVib', 'CharaTempRot', 'MomentOfInertia', 'Ediss_eV', 'HeatOfFormation_K', 'SymmetryFactor', 'LinearMolec']  # in the terminal
 Value = Union[float, list[float]]
 
 
@@ -74,12 +76,14 @@ CONVERSIONS: dict[str, list[tuple[str, Callable[[float, str], float]]]] = {  # c
     'viscosity_index': [('omega', lambda value, _: value - 0.5)],
     'alpha': [('alphaVSS', lambda value, _: value)],
     'omega_e': [('CharaTempVib', lambda value, _: value * HC_K)],
-    'B_e': [('CharaTempRot', lambda value, _: value * HC_K)],
+    'B_e': [('CharaTempRot', lambda value, _: value * HC_K), ('MomentOfInertia', lambda value, _: H_8PI2C / value)],  # PICLas: CharaTRot = h²/(8π² I k)
     'D0': [('Ediss_eV', lambda value, _: value)],
     'vib_modes': [('CharaTempVib', lambda value, _: value * HC_K)],
     'rot_constants': [('CharaTempRot', lambda value, _: value * HC_K), ('MomentOfInertia', lambda value, _: H_8PI2C / value)],
     'dfH_298': [('HeatOfFormation_K', lambda value, _: value / GAS_CONSTANT)],
     'dfH_298_electron': [('HeatOfFormation_K', lambda value, species: value / GAS_CONSTANT - ELECTRON_ENTHALPY_298 * charge_of(species))],
+    'symmetry_number': [('SymmetryFactor', lambda value, _: round(value))],  # integer attributes of PICLas
+    'linear': [('LinearMolec', lambda value, _: round(value))],
 }
 
 
@@ -324,7 +328,8 @@ def cccbdb_table(entries: list[StoreEntry]) -> tuple[dict, list[SpeciesRow]]:
         cells, _ = species_values(page)
         text = ','.join(['row', 'species', *cells]) + '\n' + ','.join([f'{page.formula} {page.state}'.strip(), page.species, *cells.values()]) + '\n'
         rows += read_species_table(text) if cells else []
-    record = {'columns': {'vib_modes': {'unit': 'cm-1'}, 'rot_constants': {'unit': 'cm-1'}}, 'constants': {}, 'source': {'reference': f'{RELEASE}, experimental data'}}
+    columns = {'vib_modes': {'unit': 'cm-1'}, 'rot_constants': {'unit': 'cm-1'}, 'symmetry_number': {'unit': None}, 'linear': {'unit': None}}
+    record = {'columns': columns, 'constants': {}, 'source': {'reference': f'{RELEASE}, experimental data'}}
     return record, rows
 
 

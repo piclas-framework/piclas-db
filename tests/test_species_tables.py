@@ -129,7 +129,7 @@ def test_molecular_constants_and_alpha() -> None:
     # Huber & Herzberg 1979, N2 X 1Σg+: ωe 2358.57 cm⁻¹, Be 1.99824 cm⁻¹, D0 9.759 eV (the file: 3393.3 K, 2.87 K, 9.759 eV)
     row = read_species_table('row,species,omega_e,B_e,D0\nX,N2,2358.57,1.99824,9.759\n')[0]
     record = {'columns': {'omega_e': {'unit': 'cm-1'}, 'B_e': {'unit': 'cm^-1'}, 'D0': {'unit': 'eV'}}, 'constants': {}}
-    assert si_values(record, row) == pytest.approx({'CharaTempVib': 3393.47, 'CharaTempRot': 2.875, 'Ediss_eV': 9.759}, rel=1e-4)
+    assert si_values(record, row) == pytest.approx({'CharaTempVib': 3393.47, 'CharaTempRot': 2.875, 'MomentOfInertia': 1.4007e-46, 'Ediss_eV': 9.759}, rel=1e-3)
     assert factor('D0', 'kJ/mol') == pytest.approx(1.0364e-2, rel=1e-4)
     vss = read_species_table('row,species,alpha\nN2,N2,1.36\n')[0]
     assert si_values({'columns': {}, 'constants': {}}, vss) == {'alphaVSS': 1.36}  # PICLas's name

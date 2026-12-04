@@ -14,6 +14,7 @@
 # Standard libraries
 # ----------------------------------------------------------------------------------------------------------------------------------
 import pathlib
+import re
 
 # ----------------------------------------------------------------------------------------------------------------------------------
 # Third-party libraries
@@ -116,7 +117,9 @@ def test_rebuild(old_file: pathlib.Path, store: Store, tmp_path: pathlib.Path, c
     output = tmp_path / 'rebuilt.h5'
     assert main(['rebuild', str(old_file), '-o', str(output), '--store', str(store.root), '--offline']) == 0
     out = capsys.readouterr().out
-    assert 'copied (not rebuilt)  /Cross-Sections/Ne-electron/ELASTIC' in out
+    assert re.search(r'│ Ne-electron +│ +1 │ +│ ELASTIC +│ +0 % │', out)  # copied from the old file
+    assert re.search(r'│ Ar-electron +│ +2 │ LXCat Test-A ×2', out)
+    assert 'regrouped    /Cross-Sections/Ar-electron/REACTION/electron-electron-ArIon1 -> REACTION/ArIon1-electron-electron (the same products in another order) (not copied)' in out
     assert 'renamed' in out  # electron-electron-ArIon1 -> ArIon1-electron-electron
     recipe = yaml.safe_load(output.with_suffix('.recipe.yaml').read_text())
     assert len(recipe['cross_sections']) == 2
@@ -269,8 +272,8 @@ def test_rebuild_regrouped_excitations_not_copied(tmp_path: pathlib.Path, capsys
     with h5py.File(tmp_path / 'new.h5') as h5:
         assert sorted(h5['Cross-Sections/N2-electron/ELECTRONIC']) == ['7.35', '7.36']
         assert 'VIBRATION' not in h5['Cross-Sections/N2-electron']
-    assert 'regrouped (not copied)  /Cross-Sections/N2-electron/VIBRATION/7.36 -> ELECTRONIC/7.36 (E + N2 -> E + N2(W3), Vibrational Excitation)' in out
-    assert 'copied (not rebuilt)  /Cross-Sections/N2-electron/VIBRATION' not in out
+    assert 'regrouped    /Cross-Sections/N2-electron/VIBRATION/7.36 -> ELECTRONIC/7.36 (E + N2 -> E + N2(W3), Vibrational Excitation) (not copied)' in out
+    assert 'VIBRATION' not in out.split('Collision pair')[1].split('Notes')[0]  # no old VIBRATION dataset copied
 
 
 def test_identify_changed_lxcat_text(tmp_path: pathlib.Path) -> None:
@@ -302,3 +305,147 @@ def test_identify_changed_lxcat_text(tmp_path: pathlib.Path) -> None:
     with h5py.File(tmp_path / 'new.h5') as h5:
         assert sorted(h5['Cross-Sections/N2-electron/ELECTRONIC']) == ['7.35', '7.36']
         assert 'VIBRATION' not in h5['Cross-Sections/N2-electron']
+
+
+def test_derive_atct_from_store(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # ATcT records in the store (atct get) are used by the derived recipe: species matched by formula, charge and heat of formation
+    import json  # noqa: PLC0415
+
+    from piclas_db.sources import atct  # noqa: PLC0415
+    from tests.test_atct import record  # noqa: PLC0415
+
+    records = {'7727-37-9*0': record('7727-37-9*0', 'N2 (g)', '0.000', '28.0134'), '7727-37-9*500': record('7727-37-9*500', '[N2]+ (g)', '1503.000', '28.01285', charge=1)}
+    monkeypatch.setattr(atct, 'request', lambda path, parameters, timeout=60.0, retries=3: json.dumps(records[parameters['atctid']]))
+    monkeypatch.setattr(atct, 'PAUSE', 0.0)
+    assert main(['atct', 'get', *records, '--store', str(tmp_path / 'store')]) == 0
+    old = tmp_path / 'old.h5'
+    with h5py.File(old, 'w') as h5:
+        for name, heat in (('N2', 0.0), ('N2Ion1', 1503.2 / atct.GAS_CONSTANT), ('O2', 0.0)):
+            h5.create_group(f'Species/{name}').attrs['HeatOfFormation_K'] = heat
+    derivation = derive(read_database(old), Store(tmp_path / 'store'))
+    assert derivation.recipe.species == {'N2': {'atct': '7727-37-9*0'}, 'N2Ion1': {'atct': '7727-37-9*500'}, 'O2': {}}  # every species of the file named
+    assert '/Species/O2: no ATcT record in the store (not found)' in derivation.unresolved
+
+
+def test_dissociation_from_atct(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    # Ediss_eV of a polyatomic molecule: the channel whose D0 (ATcT, 0 K) reproduces the file's value is taken; HCN with none: listed
+    import json  # noqa: PLC0415
+
+    from piclas_db.sources import atct  # noqa: PLC0415
+    from tests.test_atct import record  # noqa: PLC0415
+
+    values = {  # PICLas name: ATcT ID, formula, dfH(0 K), dfH(298 K), mass (approximately the TN 1.228 values)
+        'CH4': ('74-82-8*0', 'CH4 (g)', '-66.556', '-74.519', '16.0425'),
+        'CH3': ('2229-07-4*0', 'CH3 (g)', '149.875', '146.497', '15.0345'),
+        'CH2': ('2465-56-7*0', 'CH2 (g, triplet)', '391.032', '391.519', '14.0266'),
+        'H': ('12385-13-6*0', 'H (g)', '216.034', '217.998', '1.00794'),
+        'H2': ('1333-74-0*0', 'H2 (g)', '0.000', '0.000', '2.01588'),
+    }
+    records = {}
+    for atct_id, formula, hf0, hf298, mass in values.values():
+        records[atct_id] = record(atct_id, formula, hf298, mass) | {'∆fH_0K': hf0}
+    monkeypatch.setattr(atct, 'request', lambda path, parameters, timeout=60.0, retries=3: json.dumps(records[parameters['atctid']]))
+    monkeypatch.setattr(atct, 'PAUSE', 0.0)
+    store = tmp_path / 'store'
+    assert main(['atct', 'get', *records, '--store', str(store)]) == 0
+    old = tmp_path / 'old.h5'
+    with h5py.File(old, 'w') as h5:
+        for name, (_, _, _, hf298, _) in values.items():
+            group = h5.create_group(f'Species/{name}')
+            group.attrs['HeatOfFormation_K'] = float(hf298) / atct.GAS_CONSTANT
+        h5['Species/CH4'].attrs['Ediss_eV'] = 4.48  # CH3 + H: 4.482 eV; CH2 + H2: 4.742 eV
+    derivation = derive(read_database(old), Store(store))
+    assert derivation.recipe.species['CH4']['dissociation'] == 'CH3 + H'
+    other = dict(read_database(old).species['CH4'].attributes, Ediss_eV=4.60)  # reproduced by no channel: the weakest bond
+    with h5py.File(tmp_path / 'other.h5', 'w') as h5:
+        for name in values:
+            h5.create_group(f'Species/{name}').attrs['HeatOfFormation_K'] = float(values[name][3]) / atct.GAS_CONSTANT
+        h5['Species/CH4'].attrs['Ediss_eV'] = other['Ediss_eV']
+    weakest = derive(read_database(tmp_path / 'other.h5'), Store(store))
+    assert weakest.recipe.species['CH4']['dissociation'] == 'CH3 + H'
+    assert any('Ediss_eV 4.6 eV of the file reproduced by no channel(s); the weakest bond taken: CH3 + H (4.4822 eV)' in line for line in weakest.unresolved)
+    assert 'dissociation' not in derivation.recipe.species['CH3']  # no Ediss_eV in the file: listed with its channels (CH2 + H)
+    assert any(line.startswith('/Species/CH3: no Ediss_eV in the file; channels (ATcT 0 K): CH2 + H 4.') for line in derivation.unresolved)
+    capsys.readouterr()
+    assert main(['rebuild', str(old), '-o', str(tmp_path / 'new.h5'), '--allow-unreviewed', '--store', str(store)]) == 0
+    out = capsys.readouterr().out
+    assert '✓ dissociation /Species/CH4: Ediss_eV 4.48 eV reproduced by CH3 + H (4.4822 eV, ATcT 0 K)' in out
+    assert re.search(r'│ (/Species/CH4)? +│ Ediss_eV +│ +4\.48 │ +4\.48218\d+ │ \+4\.9e-04 │', out)  # old, rebuilt, relative in columns
+    with h5py.File(tmp_path / 'new.h5') as h5:
+        assert h5['Species/CH4'].attrs['Ediss_eV'] == pytest.approx((149.875 + 216.034 + 66.556) / 96.48533212331)
+        assert 'Ediss_eV: D0 of CH4 -> CH3 + H from the enthalpies of formation at 0 K, ATcT 9.999' in str(h5['Species/CH4'].attrs['* Reference'])
+
+
+def test_rebuild_report_sources_and_overview() -> None:
+    from piclas_db.model import Database, Species  # noqa: PLC0415
+    from piclas_db.rebuild_report import Item, overview, short_citation, species_sources  # noqa: PLC0415
+    from piclas_db.recipe import Recipe  # noqa: PLC0415
+    from piclas_db.schema import Schema  # noqa: PLC0415
+
+    species = Species(name='CH4')
+    species.provenance.reference = (
+        'NIST Atomic Spectra Database (https://physics.nist.gov/asd); ATcT 1.228 (74-82-8*0, CH4 (g)): HeatOfFormation_K, MassIC; '
+        'Tref: G. A. Bird, Molecular Gas Dynamics And The Direct Simulation Of Gas Flows, 1994, Table A1, row CH4; '
+        'CharaTempVib, SymmetryFactor: NIST Computational Chemistry Comparison and Benchmark Database, Release 22 (May 2022), experimental data, row CH4 1A1; '
+        'NumOfAtoms, PolyatomicMol: from the formula (5 atoms); Ediss_eV: D0 of CH4 -> CH3 + H from the enthalpies of formation at 0 K, ATcT 1.228'
+    )
+    assert species_sources(species) == {
+        'ElectronicLevel': ('store', 'NIST ASD'),
+        'HeatOfFormation_K': ('store', 'ATcT 1.228'),
+        'MassIC': ('store', 'ATcT 1.228'),
+        'Tref': ('store', 'Bird 1994 A1'),
+        'CharaTempVib': ('store', 'NIST CCCBDB'),
+        'SymmetryFactor': ('store', 'NIST CCCBDB'),
+        'NumOfAtoms': ('derived', 'formula'),
+        'PolyatomicMol': ('derived', 'formula'),
+        'Ediss_eV': ('derived', 'ATcT D0'),
+    }
+    assert short_citation('K. P. Huber, G. Herzberg, Molecular Spectra IV, Van Nostrand Reinhold, 1979, Table ground states X, row N2 X p.420') == 'Huber 1979'
+    items = [Item('Species', 'CH4', name, origin, '') for name, origin in (('a', 'store'), ('b', 'store'), ('c', 'derived'), ('d', 'copied'))]
+    lines = overview(items, width=150)
+    assert any(re.search(r'│ /Species +│ +4 │ +2 │ +1 │ +1 │ █{12}█{6}▒{6} │ +75 % │ +25 % │', line) for line in lines)
+    assert Database(path='x', schema=Schema.SPECIES_DATABASE) is not None and Recipe(path='x').structure == 'data'
+
+
+def test_sources_of_differences() -> None:
+    from piclas_db.model import Species  # noqa: PLC0415
+    from piclas_db.rebuild_report import item_key, old_species_source, species_sources  # noqa: PLC0415
+
+    old = 'HeatOfFormation: ATcT 1.130; Moments of Inertia [kg * m^2]: Computational Chemistry Comparison and Benchmark DataBase December 17, 2024; Ediss_eV: own data'
+    assert old_species_source(old, 'HeatOfFormation_K') == 'ATcT 1.130'
+    assert old_species_source(old, 'MomentOfInertia') == 'NIST CCCBDB'
+    assert old_species_source(old, 'Ediss_eV') == 'own data'
+    assert old_species_source(old, 'omega') == ''
+    species = Species(name='CH4')
+    species.provenance.reference = 'Ediss_eV: D0 of CH4 -> CH3 + H from the enthalpies of formation at 0 K, ATcT 1.228; old file (omega): ' + old
+    assert species_sources(species) == {'Ediss_eV': ('derived', 'ATcT D0')}  # the copied old reference is no source of the rebuilt file
+    assert item_key('/Species/C2', 'CharaTempRot') == ('Species', 'C2', 'CharaTempRot')
+    assert item_key('/Species/Ar/ElectronicLevel') == ('Species', 'Ar', 'ElectronicLevel')
+    assert item_key('/Reactions/CO+M_C+M+O#1', 'Arrhenius-Prefactor') == ('Reactions', 'CO+M_C+M+O#1', 'CO+M_C+M+O#1')
+    assert item_key('/Cross-Sections/N2-electron/ELECTRONIC/7.35') == ('Cross-Sections', 'N2-electron', 'ELECTRONIC/7.35')
+
+
+def test_levels_table() -> None:
+    from piclas_db.commands.rebuild import levels_table  # noqa: PLC0415
+    from piclas_db.compare import compare_levels  # noqa: PLC0415
+    from piclas_db.model import Species  # noqa: PLC0415
+
+    def species(name: str, levels: list) -> Species:
+        return Species(name=name, electronic_levels=np.array(levels, dtype=float))
+
+    ar_a = [(1, 0.0), (5, 133000.0), (3, 134000.0), (1, 182830.0)]
+    ar_b = [(1, 0.0), (5, 133004.3), (3, 134004.3), (5, 140000.0), (1, 182883.0)]  # scaled, one level more
+    ion_a = [(1, 0.0), (2, 2000.0), (2, 150000.0)]
+    ion_b = [(4, 0.0), (2, 2000.45), (2, 150033.78)]  # all energies scaled by 1.0002252, ground state 1 -> 4
+    c_a = [(1, 0.0), (3, 100000.0)]
+    c_b = [(1, 0.0), (3, 100000.5)]  # 5e-6
+    differences = [
+        *compare_levels('/Species/Ar/ElectronicLevel', species('Ar', ar_a), species('Ar', ar_b), 1.0e-6),
+        *compare_levels('/Species/ArIon1/ElectronicLevel', species('ArIon1', ion_a), species('ArIon1', ion_b), 1.0e-6),
+        *compare_levels('/Species/CIon2/ElectronicLevel', species('CIon2', c_a), species('CIon2', c_b), 1.0e-6),
+    ]
+    assert all(difference.levels is not None for difference in differences)
+    lines = levels_table(differences, 170, lambda path, item: ('', 'NIST ASD'))
+    assert any(re.search(r'│ Ar +│ +4 │ +5 │ +1 │ +2 │ +10 │ +15 │ × 1\.0000323', line) for line in lines)
+    assert any(re.search(r'│ ArIon1 .*× 1\.000225\d* \(all\) +│ 1: at 0 K 1 → 4', line) for line in lines)
+    assert any(re.search(r'│ CIon2 .*1 differ, max 5\.0e-06', line) for line in lines)

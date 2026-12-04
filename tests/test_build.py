@@ -334,3 +334,26 @@ def test_process_name_twice_complete_set_used() -> None:
         '(updated 2012-10-15 06:34:13, 25 points), the other skipped (updated 2012-10-15 06:39:48, 22 points)'
     )
     assert report.notes == [expected]
+
+
+def test_derive_structure() -> None:
+    from piclas_db.derive import derive_structure  # noqa: PLC0415
+    from piclas_db.model import Database, Species  # noqa: PLC0415
+    from piclas_db.schema import Schema  # noqa: PLC0415
+
+    database = Database(path='x.h5', schema=Schema.SPECIES_DATABASE)
+    for name in ('N2', 'NOIon1', 'CO2', 'CH4', 'Ar', 'electron', 'H3Ion1'):
+        database.species[name] = Species(name=name)
+    database.species['CH4'].attributes |= {'SymmetryFactor': 12, 'LinearMolec': 0}  # from the CCCBDB page before (species_parameters)
+    notes: list[str] = []
+    derive_structure(database, {'H3Ion1': {'NumOfAtoms': 3}}, notes)
+    attributes = {name: database.species[name].attributes for name in database.species}
+    assert attributes['N2'] == {'InteractionID': 2, 'SymmetryFactor': 2}
+    assert attributes['NOIon1'] == {'InteractionID': 20, 'PreviousState': 'NO', 'SymmetryFactor': 1}
+    assert attributes['CH4'] == {'SymmetryFactor': 12, 'LinearMolec': 0, 'InteractionID': 2, 'NumOfAtoms': 5, 'PolyatomicMol': 1}
+    assert attributes['CO2'] == {'InteractionID': 2, 'NumOfAtoms': 3, 'PolyatomicMol': 1}
+    assert attributes['Ar'] == {'InteractionID': 1} and attributes['electron'] == {'InteractionID': 4}
+    assert attributes['H3Ion1'] == {'InteractionID': 20, 'PreviousState': 'H3', 'PolyatomicMol': 1}  # NumOfAtoms given in the recipe
+    assert database.species['N2'].provenance.reference == 'InteractionID: from the formula (molecule); SymmetryFactor: from the formula (homonuclear)'
+    assert (database.species['NOIon1'].provenance.reference or '').startswith('InteractionID, PreviousState: from the formula (molecular ion, charge 1)')
+    assert notes == ['structure: formula: no point group (CCCBDB page) for CO2 (LinearMolec, SymmetryFactor), H3Ion1 (LinearMolec, SymmetryFactor)']

@@ -33,6 +33,7 @@ original files yet; rebuild copies them from the old file.
 # Standard libraries
 # ----------------------------------------------------------------------------------------------------------------------------------
 import ast
+import operator
 import re
 from dataclasses import dataclass, field
 from typing import Optional
@@ -44,6 +45,7 @@ from piclas_db.build import excitation_evidence, threshold
 from piclas_db.model import CrossSection, Database
 from piclas_db.recipe import CrossSectionSelection, LevelSelection, Recipe
 from piclas_db.resolve import Requirement
+from piclas_db.sources.atct import ATcTSpecies
 from piclas_db.sources.identify import database_slug, slug
 from piclas_db.sources.lxcat import LXCatProcess, canonical_process, load_lxcat
 from piclas_db.store import Store, StoreEntry
@@ -155,7 +157,10 @@ def identify_changed(index: dict[tuple[str, str, str], Match], header: dict[str,
 
 
 def derive(database: Database, store: Store, levels_from_nist: bool = False) -> Derivation:
-    derivation = Derivation(recipe=Recipe(path=f'derived from {database.path}'))
+    # NumOfAtoms, InteractionID, PreviousState, ... from the formula; ChargeIC from the name; every species of the old file named, so
+    # that the derivations reach species no source creates (the electron)
+    derivation = Derivation(recipe=Recipe(path=f'derived from {database.path}', structure='formula', charges='name'))
+    derivation.recipe.species = {name: {} for name in sorted(database.species)}
     selections: dict[tuple[str, str], CrossSectionSelection] = {}
     index = lxcat_index(store)
     used: dict[tuple[str, str], list[str]] = {}  # selection -> processes of the old file found in the store (as written there)
@@ -226,7 +231,98 @@ def derive(database: Database, store: Store, levels_from_nist: bool = False) -> 
             derivation.recipe.levels.append(LevelSelection(source=Requirement('nist-asd', f'levels/{slug(species_entry.name)}'), species=species_entry.name))
         else:
             derivation.unresolved.append(f'{path}: molecule, not in NIST ASD (molecular constants, e.g. Huber and Herzberg 1979: not implemented yet)')
+    add_atct_species(derivation, database, store)
     return derivation
+
+
+def add_atct_species(derivation: Derivation, database: Database, store: Store) -> None:
+    """'atct: <ID>' for every species with an ATcT record in the store that matches it (formula, charge, heat of formation within
+    the tolerance of atct map); HeatOfFormation_K and MassIC then come from the record. Only records in the store are used (atct map
+    --get or fetch --need atct/... stores them); the others are listed"""
+    from piclas_db.atct_map import Status, map_species  # noqa: PLC0415
+    from piclas_db.sources.atct import ATcTError, parse_atct  # noqa: PLC0415
+
+    records = []
+    for entry in store.entries():
+        if entry.meta.get('provider') == 'atct':
+            try:
+                records += parse_atct(entry.path.read_text(encoding='utf-8'))
+            except (OSError, ATcTError):
+                derivation.unresolved.append(f'ATcT record {entry.relative} cannot be read')
+    if not records:
+        return
+    names = [name for name in sorted(database.species) if name != 'electron']
+    chosen: dict[str, ATcTSpecies] = {}
+    for mapping in map_species(database, names, lambda _: records):
+        if mapping.chosen is not None:
+            derivation.recipe.species.setdefault(mapping.species, {})['atct'] = mapping.chosen.record.atct_id
+            chosen[mapping.species] = mapping.chosen.record
+        elif mapping.status is Status.CHECK:
+            closest = ', '.join(f'{candidate.record.atct_id} ({candidate.deviation:+.2f} kJ/mol)' if candidate.deviation is not None else candidate.record.atct_id for candidate in mapping.candidates[:3])
+            derivation.unresolved.append(f'/Species/{mapping.species}: ATcT records in the store, none clearly the file\'s ({closest}): add atct: <ID> to the recipe')
+        else:
+            derivation.unresolved.append(f'/Species/{mapping.species}: no ATcT record in the store ({mapping.status.value})')
+    add_dissociation_channels(derivation, database, chosen)
+
+
+EDISS_TOLERANCE = 0.01  # eV: a channel reproduces the file's Ediss_eV (rounded to two decimals, or from an older ATcT version)
+
+
+def channels(name: str, records: dict[str, ATcTSpecies]) -> list[tuple[str, str, float]]:
+    """Dissociation of a molecule into two species of the database with ATcT records: (fragment, fragment, D0 in eV) from the
+    enthalpies of formation at 0 K, D0 = dfH0(A) + dfH0(B) - dfH0(AB); charge and composition conserved"""
+    from piclas_db.atct_map import piclas_name  # noqa: PLC0415
+    from piclas_db.derive import dissociation_energy  # noqa: PLC0415
+
+    parsed = piclas_name(name)
+    if parsed is None:
+        return []
+    _, counts, charge = parsed
+    found = []
+    names = sorted(records)
+    for i, first in enumerate(names):
+        for second in names[i:]:
+            a, b = piclas_name(first), piclas_name(second)
+            if a is None or b is None or a[2] + b[2] != charge:
+                continue
+            combined = {element: a[1].get(element, 0) + b[1].get(element, 0) for element in set(a[1]) | set(b[1])}
+            if combined != counts:
+                continue
+            energy = dissociation_energy(records[name], [records[first], records[second]])
+            if energy is not None:
+                found.append((first, second, energy))
+    return sorted(found, key=operator.itemgetter(2))
+
+
+def add_dissociation_channels(derivation: Derivation, database: Database, records: dict[str, ATcTSpecies]) -> None:
+    """'dissociation: A + B' for polyatomic molecules: the one channel whose D0 (ATcT, 0 K) reproduces the file's Ediss_eV;
+    otherwise the weakest bond (lowest D0); every choice is listed with all channels (another bond: dissociation in the recipe)"""
+    from piclas_db.atct_map import piclas_name  # noqa: PLC0415
+
+    for name in sorted(records):
+        parsed = piclas_name(name)
+        if parsed is None or sum(parsed[1].values()) < 3:
+            continue
+        found = channels(name, records)
+        stored = database.species[name].attributes.get('Ediss_eV')
+        value = float(stored) if isinstance(stored, (int, float)) else None
+        listed = ', '.join(f'{first} + {second} {energy:.4f} eV' for first, second, energy in found) or 'none'
+        matching = [item for item in found if value is not None and abs(item[2] - value) <= EDISS_TOLERANCE]
+        if len(matching) == 1:
+            first, second, energy = matching[0]
+            derivation.recipe.species[name]['dissociation'] = f'{first} + {second}'
+            derivation.unresolved.append(f'/Species/{name}: Ediss_eV {value:g} eV reproduced by {first} + {second} ({energy:.4f} eV, ATcT 0 K); channels: {listed}')
+        elif value is not None and found:
+            # the file's value is reproduced by no channel (or several): the weakest bond, the lowest D0 (the energy at which the
+            # molecule can first dissociate); PICLas uses Ediss_eV of polyatomic molecules as an upper bound of the temperature
+            # search and for QK dissociation of the molecule, so another bond is a choice in the recipe
+            first, second, energy = found[0]
+            derivation.recipe.species[name]['dissociation'] = f'{first} + {second}'
+            reason = f'Ediss_eV {value:g} eV of the file reproduced by {"no" if not matching else "several"} channel(s)'
+            derivation.unresolved.append(f'/Species/{name}: {reason}; the weakest bond taken: {first} + {second} ({energy:.4f} eV); channels (ATcT 0 K): {listed}; another one with dissociation: <A> + <B> in the recipe')
+        else:
+            reason = 'no Ediss_eV in the file' if value is None else 'no channel into species of the file with ATcT records'
+            derivation.unresolved.append(f'/Species/{name}: {reason}; channels (ATcT 0 K): {listed}: choose one with dissociation: <A> + <B> in the recipe')
 
 
 ELEMENTS = [
@@ -339,6 +435,10 @@ def recipe_yaml(recipe: Recipe, unresolved: list[str], alternatives: tuple[str, 
         data['masses'] = recipe.masses
     if recipe.charges != 'data':
         data['charges'] = recipe.charges
+    if recipe.structure != 'data':
+        data['structure'] = recipe.structure
+    if recipe.species:
+        data['species'] = {name: dict(attributes) or None for name, attributes in recipe.species.items()}
     if recipe.species_parameters:
         data['species_parameters'] = [{'source': str(selection.source), 'attributes': selection.attributes, 'species': selection.species} for selection in recipe.species_parameters]
     if recipe.chemistry_models:

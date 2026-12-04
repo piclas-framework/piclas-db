@@ -17,6 +17,13 @@
                           conserves mass exactly. ATcT gives masses to about four decimals in u, which loses the electron mass
                           (SpeciesDatabase.h5: XeIon1 is Xe minus 0.911 electron masses)
     charges: name         ChargeIC = charge from the name (ArIon1: 1, electron: -1) x elementary charge (SI, exact)
+    structure: formula    InteractionID of every species from its formula and charge (1 atom, 2 molecule, 4 electron, 10 atomic
+                          ion, 20 molecular ion; PICLas particle_init.f90), PreviousState of every ion from its name (CIon4:
+                          CIon3, N2Ion1: N2; PICLas dsmc_init.f90 reads it as a species name), SymmetryFactor of diatomic molecules and molecular ions: 2 (homonuclear) or 1 (heteronuclear); NumOfAtoms
+                          and PolyatomicMol 1 of polyatomic ones from the formula (PICLas reads them only for polyatomic molecules;
+                          PolyatomicMol is 0 by default, SpeciesDatabase.h5 has neither for diatomic ones). LinearMolec and
+                          SymmetryFactor of polyatomic molecules need the geometry: the point group of their CCCBDB page
+                          (species_parameters, columns linear and symmetry_number); without it they are noted as missing
 
 Values written in the recipe take precedence.
 """
@@ -25,18 +32,22 @@ Values written in the recipe take precedence.
 # Standard libraries
 # ----------------------------------------------------------------------------------------------------------------------------------
 import re
+from typing import Optional
 
 # ----------------------------------------------------------------------------------------------------------------------------------
 # Local imports
 # ----------------------------------------------------------------------------------------------------------------------------------
 from piclas_db.atct_map import piclas_name
 from piclas_db.model import Database, Species
+from piclas_db.sources.atct import ATcTSpecies
 # ==================================================================================================================================
 
 ELECTRON_MASS = 9.1093837139e-31  # kg, CODATA 2022
 ELEMENTARY_CHARGE = 1.602176634e-19  # C, exact (SI 2019)
+FARADAY = 96.48533212331  # kJ/(mol eV), exact (SI 2019): 1 eV per particle
 MASSES = ('record', 'composition')
 CHARGES = ('data', 'name')
+STRUCTURES = ('data', 'formula')
 
 
 def add_reference(species: Species, text: str) -> None:
@@ -99,5 +110,57 @@ def derive_charges(database: Database, fixed: dict[str, dict[str, object]], note
         if species.attributes.get('ChargeIC') != charge:
             changed.append(name)
         species.attributes['ChargeIC'] = charge
+        add_reference(species, f'ChargeIC: from the name ({parsed[2]:+d} e)')
     if changed:
         notes.append(f'charges: name: ChargeIC of {len(changed)} species set to charge x {ELEMENTARY_CHARGE} C')
+
+
+def derive_structure(database: Database, fixed: dict[str, dict[str, object]], notes: list[str]) -> None:
+    """SymmetryFactor of diatomic molecules, NumOfAtoms and PolyatomicMol of polyatomic ones (see module docstring). Values of
+    the recipe and values set before (species_parameters: the CCCBDB point group) take precedence"""
+    polyatomic_without = []
+    for name, species in database.species.items():
+        own = fixed.get(name) or {}
+        if name == 'electron':
+            if 'InteractionID' not in own and 'InteractionID' not in species.attributes:
+                species.attributes['InteractionID'] = 4
+                add_reference(species, 'InteractionID: from the formula (electron)')
+            continue
+        parsed = piclas_name(name)
+        if parsed is None:
+            continue
+        base, counts, charge = parsed
+        atoms = sum(counts.values())
+        named = []
+        if 'InteractionID' not in own and 'InteractionID' not in species.attributes:
+            species.attributes['InteractionID'] = (1 if atoms == 1 else 2) * (10 if charge > 0 else 1)
+            named.append('InteractionID')
+        if charge > 0 and 'PreviousState' not in own and 'PreviousState' not in species.attributes:
+            species.attributes['PreviousState'] = base if charge == 1 else f'{base}Ion{charge - 1}'
+            named.append('PreviousState')
+        if named:
+            kind = ('atomic' if atoms == 1 else 'molecular') + (f' ion, charge {charge}' if charge else (' species' if atoms == 1 else ''))
+            add_reference(species, f'{", ".join(named)}: from the formula ({"atom" if atoms == 1 and not charge else "molecule" if not charge else kind})')
+        if atoms < 2:
+            continue
+        values: dict[str, int] = {'SymmetryFactor': 2 if len(counts) == 1 else 1} if atoms == 2 else {'NumOfAtoms': atoms, 'PolyatomicMol': 1}
+        taken = [key for key in values if key not in (fixed.get(name) or {}) and key not in species.attributes]
+        for key in taken:
+            species.attributes[key] = values[key]
+        if taken:
+            reason = 'homonuclear' if atoms == 2 and len(counts) == 1 else 'heteronuclear' if atoms == 2 else f'{atoms} atoms'
+            add_reference(species, f'{", ".join(taken)}: from the formula ({reason})')
+        if atoms > 2:
+            missing = [key for key in ('LinearMolec', 'SymmetryFactor') if key not in species.attributes and key not in (fixed.get(name) or {})]
+            if missing:
+                polyatomic_without.append(f'{name} ({", ".join(missing)})')
+    if polyatomic_without:
+        notes.append('structure: formula: no point group (CCCBDB page) for ' + ', '.join(polyatomic_without))
+
+
+def dissociation_energy(molecule: ATcTSpecies, fragments: list[ATcTSpecies]) -> Optional[float]:
+    """D0 in eV from the enthalpies of formation at 0 K: sum over the fragments minus the molecule (None: a value missing)"""
+    values = [record.hf_0k for record in [molecule, *fragments]]
+    if any(value is None for value in values):
+        return None
+    return (sum(float(record.hf_0k) for record in fragments) - float(molecule.hf_0k)) / FARADAY  # ty: ignore[invalid-argument-type]

@@ -18,6 +18,7 @@ import copy
 import pathlib
 import shutil
 from collections import Counter
+from collections.abc import Callable
 from typing import Optional
 
 # ----------------------------------------------------------------------------------------------------------------------------------
@@ -28,9 +29,9 @@ import yaml
 # ----------------------------------------------------------------------------------------------------------------------------------
 # Local imports
 # ----------------------------------------------------------------------------------------------------------------------------------
-from piclas_db import provenance, rates
+from piclas_db import provenance, rates, rebuild_report
 from piclas_db.build import BuildError, build
-from piclas_db.compare import compare
+from piclas_db.compare import Difference, compare
 from piclas_db.git import GitError
 from piclas_db.guide import guide
 from piclas_db.model import CollisionPair, CrossSection, Database
@@ -39,6 +40,7 @@ from piclas_db.rebuild import Derivation, derive, lxcat_header, recipe_yaml, wit
 from piclas_db.recipe import RecipeError, parse_recipe
 from piclas_db.resolve import Origin, Requirement, resolve
 from piclas_db.common.style import rule, styled
+from piclas_db.common.table import Row, render, use_color
 from piclas_db.store import Store
 from piclas_db.writer import write_database
 # ==================================================================================================================================
@@ -63,6 +65,15 @@ def regrouped_as(xsec: CrossSection, pair: CollisionPair) -> Optional[CrossSecti
     if xsec.group not in EXCITATION_GROUPS or process is None:
         return None
     return next((other for other in pair.cross_sections if other.group in EXCITATION_GROUPS and other.group != xsec.group and lxcat_process(other) == process), None)
+
+
+def reordered_as(xsec: CrossSection, pair: CollisionPair) -> Optional[CrossSection]:
+    """The rebuilt reaction cross-section with the same products in another order (old files: electron-electron-ArIon1, piclas-db:
+    ArIon1-electron-electron); copying the old one too would keep the reaction twice"""
+    if xsec.group != 'REACTION':
+        return None
+    products = sorted(xsec.key.split('-'))
+    return next((other for other in pair.cross_sections if other.group == 'REACTION' and other.key != xsec.key and sorted(other.key.split('-')) == products), None)
 
 
 def copy_not_rebuilt(old: Database, new: Database, regrouped: Optional[list[str]] = None) -> list[str]:
@@ -102,6 +113,11 @@ def copy_not_rebuilt(old: Database, new: Database, regrouped: Optional[list[str]
                         header = lxcat_header(xsec)
                         regrouped.append(f'/Cross-Sections/{name}/{xsec.group}/{xsec.key} -> {other.group}/{other.key} ({header["PROCESS"]})')
                     continue
+                other = reordered_as(xsec, target_pair)
+                if other is not None:
+                    if regrouped is not None:
+                        regrouped.append(f'/Cross-Sections/{name}/REACTION/{xsec.key} -> REACTION/{other.key} (the same products in another order)')
+                    continue
                 target_pair.cross_sections.append(copy.deepcopy(xsec))
                 copied.append(f'/Cross-Sections/{name}/' + (f'{xsec.group}/' if xsec.group else '') + xsec.key)
     missing_reactions = [name for name in old.reactions if name not in new.reactions]
@@ -116,6 +132,183 @@ def copy_not_rebuilt(old: Database, new: Database, regrouped: Optional[list[str]
     if old.diffusion or old.surface:
         copied.append('diffusion and surface data')
     return copied
+
+
+CHANGE_COLORS = {'only in A': 'red', 'only in B': 'green', 'numerically different': 'yellow', 'attributes differ': None, 'scaled': 'yellow', 'different structure': 'red', 'renamed': 'cyan'}
+
+
+def original_files(resolutions: list) -> str:
+    """'Original files: 115 (store 115): atct 41, cccbdb 6, literature 25, lxcat 7, nist-asd 19, ...' (one line)"""
+    by_origin = Counter(resolution.origin.value for resolution in resolutions)
+    by_provider = Counter(resolution.requirement.provider for resolution in resolutions)
+    origins = ', '.join(f'{origin} {count}' for origin, count in sorted(by_origin.items()))
+    providers = ', '.join(f'{provider} {count}' for provider, count in sorted(by_provider.items()))
+    return f'Original files: {len(resolutions)} ({origins}): ' + styled(providers, 'value')
+
+
+def relative_role(relative: Optional[float]) -> Optional[str]:
+    """Color of a relative difference: dim below 0.1 %, yellow below 1 %, red above"""
+    if relative is None:
+        return None
+    return 'dim' if abs(relative) < 1.0e-3 else 'yellow' if abs(relative) < 1.0e-2 else 'red'
+
+
+def levels_table(levels: list[Difference], width: int, sources: Callable[[str, str], tuple[str, str]]) -> list[str]:
+    """Electronic levels that differ, one row per species: number of levels, energies only in one file, sums of degeneracies, the
+    energies (a common factor, or how many differ and by how much), degeneracies that differ, the source of the rebuilt levels"""
+    color = use_color()
+    rows = []
+    for difference in sorted(levels, key=lambda item: item.path):
+        numbers = difference.levels
+        assert numbers is not None
+        if numbers.factor is not None:
+            energies, tint = f'× {numbers.factor:.8g} (all)', 'yellow'
+        elif numbers.energies_differ:
+            energies, tint = f'{numbers.energies_differ} differ, max {numbers.max_deviation:.1e}', 'dim'
+        else:
+            energies, tint = '', None
+        degeneracies = ''
+        if numbers.first_change is not None:
+            energy, value_a, value_b = numbers.first_change
+            degeneracies = f'{numbers.degeneracy_changes}: at {energy:.6g} K {value_a:g} → {value_b:g}' + (' …' if numbers.degeneracy_changes > 1 else '')
+        elif numbers.ground_a is not None and numbers.ground_b is not None:
+            degeneracies = f'lowest level g {numbers.ground_a[0]:g} → {numbers.ground_b[0]:g}'
+        name = difference.path.strip('/').split('/')[1]
+        cells = [
+            name,
+            str(numbers.levels_a),
+            str(numbers.levels_b),
+            str(numbers.only_a),
+            str(numbers.only_b),
+            f'{numbers.degeneracies_a:g}',
+            f'{numbers.degeneracies_b:g}',
+            energies,
+            degeneracies,
+            sources(difference.path, '')[1],
+        ]
+        rows.append(
+            Row(
+                cells,
+                colors=[
+                    'bold',
+                    None,
+                    'green' if numbers.levels_b > numbers.levels_a else None,
+                    'red' if numbers.only_a else 'dim',
+                    'green' if numbers.only_b else 'dim',
+                    None,
+                    None,
+                    tint,
+                    'yellow' if degeneracies else None,
+                    'cyan',
+                ],
+            )
+        )
+    headers = ['Species', 'Levels\nA', 'Levels\nB', 'Only\nin A', 'Only\nin B', 'Σ g\nA', 'Σ g\nB', 'Energies\n(B / A)', 'Degeneracies\nthat differ', 'Source of the\nrebuilt levels']
+    out = render(headers, rows, width=width, shrinkable=[7, 8, 9], align_right=(1, 2, 3, 4, 5, 6), color=color)
+    out += rebuild_report.legend(
+        [
+            ('A', None, 'old file,'),
+            ('B', None, 'rebuilt file;'),
+            ('Only in', None, 'energies without a counterpart in the other file (within 2e-5);'),
+            ('Σ g', None, 'sum of the degeneracies;'),
+            ('× f', 'yellow', 'all energies B = f · A (another cm⁻¹ → K factor);'),
+            ('n differ', 'dim', 'energies beyond the tolerance, largest relative deviation;'),
+            ('n: at E', 'yellow', 'levels whose degeneracy differs, the first of them'),
+        ],
+        width,
+    )
+    return out
+
+
+def differences_table(differences: list[Difference], width: int, items: Optional[list[rebuild_report.Item]] = None, old: Optional[Database] = None) -> list[str]:
+    """The differences in two tables: changes of datasets (only in A or B, numerically different, renamed, ...) with their message,
+    then the attribute differences with the old value, the rebuilt value and the relative difference in aligned columns"""
+    if not differences:
+        return [styled('  identical', 'ok')]
+    color = use_color()
+    order = list(CHANGE_COLORS)
+    attribute = [item for item in differences if item.change.value == 'attributes differ' and (item.value_a or item.value_b)]
+    levels = [item for item in differences if item.levels is not None]
+    attribute = [item for item in attribute if item not in levels]
+    by_key = {(item.group, item.owner, item.name): item for item in items or []}
+
+    def sources(path: str, name: str) -> tuple[str, str]:
+        return rebuild_report.sources_of(path, name, by_key, old) if old is not None else ('', '')
+
+    other = [item for item in differences if item not in attribute and item not in levels]
+    out: list[str] = []
+    if other:
+        rows, previous = [], None
+        for difference in sorted(other, key=lambda item: (order.index(item.change.value) if item.change.value in order else len(order), item.path)):
+            rows.append(
+                Row(
+                    [
+                        difference.change.value if difference.change != previous else '',
+                        difference.path,
+                        difference.message + (' [different source]' if difference.different_source else ''),
+                        ' → '.join(filter(None, sources(difference.path, difference.item))),
+                    ],
+                    colors=[CHANGE_COLORS.get(difference.change.value), None, 'dim', 'cyan'],
+                    group_start=difference.change != previous,
+                )
+            )
+            previous = difference.change
+        out += render(['Change', 'Path', 'Detail', 'Source\n(old → rebuilt)'], rows, width=width, shrinkable=[1, 2, 3], color=color)
+        out += rebuild_report.legend(
+            [
+                ('A', None, 'the old file'),
+                ('B', None, 'the rebuilt file'),
+                ('only in A', 'red', 'not in the rebuilt file'),
+                ('only in B', 'green', 'new'),
+                ('numerically different', 'yellow', 'other values'),
+                ('renamed', 'cyan', 'same data, another name'),
+            ],
+            width,
+        )
+    if levels:
+        out += ['', styled(f'  {len(levels)} species with other electronic levels', 'heading'), *levels_table(levels, width, sources)]
+    if attribute:
+        rows, previous_path = [], None
+        for difference in sorted(attribute, key=lambda item: (item.path, item.item)):
+            relative = '' if difference.relative is None else f'{difference.relative:+.1e}'
+            rows.append(
+                Row(
+                    [difference.path if difference.path != previous_path else '', difference.item, difference.value_a or '-', difference.value_b or '-', relative, *sources(difference.path, difference.item)],
+                    colors=[
+                        None,
+                        'bold',
+                        'dim' if difference.value_a in ('', '-') else None,
+                        'green' if difference.value_a in ('', '-') else 'red' if difference.value_b in ('', '-') else None,
+                        relative_role(difference.relative),
+                        'dim',
+                        'cyan',
+                    ],
+                    group_start=difference.path.split('/')[1:2] != (previous_path or '').split('/')[1:2] and previous_path is not None,
+                )
+            )
+            previous_path = difference.path
+        out += [
+            '',
+            styled(f'  {len(attribute)} attribute differences', 'heading'),
+            *render(
+                ['Path', 'Attribute', 'Old file', 'Rebuilt file', 'Relative', 'Source of\nthe old value', 'Source of the\nrebuilt value'], rows, width=width, shrinkable=[2, 3, 5, 6], align_right=(2, 3, 4), color=color
+            ),
+            *rebuild_report.legend(
+                [
+                    ('Relative', None, '= (rebuilt − old) / |old|:'),
+                    ('< 0.1 %', 'dim', 'rounding'),
+                    ('< 1 %', 'yellow', 'small'),
+                    ('≥ 1 %', 'red', 'large'),
+                    ('value', 'green', 'new in the rebuilt file'),
+                    ('-', 'dim', 'not in that file'),
+                ],
+                width,
+            ),
+            *rebuild_report.legend(
+                [('Source', 'cyan', 'of the rebuilt value: as in the tables above (a store file, derived, or copied);'), ('old value', 'dim', "what the old file's reference names for it (empty: nothing)")], width
+            ),
+        ]
+    return out
 
 
 def explain_species(database: Database, store: Store) -> None:
@@ -257,9 +450,10 @@ def run(args: argparse.Namespace) -> int:
         print(f'ERROR: {e}')
         return 1
 
-    print(f'{origin}: {recipe_file}')
-    for resolution in resolutions:
-        print(f'  {resolution.origin.value:20s} {resolution.requirement}' + (f': {resolution.entry.relative}' if resolution.entry else ''))
+    width = min(shutil.get_terminal_size((160, 24)).columns, 200)
+    print(rule(f'rebuild {args.source} -> {output}', width, heavy=True))
+    print(styled(f'{origin}: {recipe_file}', 'quiet'))
+    print(original_files(resolutions))
     missing = [resolution.requirement for resolution in resolutions if resolution.origin is Origin.MANUAL]
     if missing:
         print('\nOriginal files missing. Download them, import them and run rebuild again:\n')
@@ -279,6 +473,7 @@ def run(args: argparse.Namespace) -> int:
     except BuildError as e:
         print(f'ERROR: {e}')
         return 1
+    built = rebuild_report.keys(new)  # before the copy from the old file: from the store or derived
     regrouped: list[str] = []
     copied = copy_not_rebuilt(old, new, regrouped)
     sources = [(str(resolution.requirement), resolution.entry.relative, str(resolution.entry.meta.get('sha256')), resolution.entry.meta.get('retrieved')) for resolution in resolutions if resolution.entry is not None]
@@ -288,21 +483,23 @@ def run(args: argparse.Namespace) -> int:
     except ValueError as e:
         print(f'ERROR: {output} not written: {e}')
         return 1
-    print(f'\nRebuilt {len(report.added)} entries from original files, copied {len(copied)} from the old file: {output}')
-    for line in copied:
-        print(f'  copied (not rebuilt)  {line}')
-    for line in derivation.unresolved:
-        if 'identified by threshold' in line:
-            print(styled(f'  identified  {line}', 'check'))
-    for line in regrouped:
-        print(styled(f'  regrouped (not copied)  {line}', 'check'))
-    for line in report.notes:
-        print(f'  note  {line}')
+    items = rebuild_report.classify(new, built, derivation.recipe)
+    print('\n'.join(['', rule('Where the data come from', width, heavy=True), *rebuild_report.overview(items, width)]))
+    print('\n'.join(rebuild_report.details(items, width)))
+
+    notes = [('identified', line, 'check') for line in derivation.unresolved if 'identified by threshold' in line]
+    notes += [
+        ('dissociation', line, 'quiet' if 'no Ediss_eV in the file' in line else 'check' if 'choose one' in line or 'weakest bond' in line else 'ok')
+        for line in derivation.unresolved
+        if 'channels (ATcT 0 K)' in line or ('channels: ' in line and 'reproduced by' in line)
+    ]
+    notes += [('regrouped', f'{line} (not copied)', 'check') for line in regrouped]
+    notes += [('note', line, 'quiet') for line in report.notes]
+    print('\n'.join(rebuild_report.notes_section(notes, width)))
 
     comparison = compare(old, read_database(output))
-    for difference in comparison.differences:
-        source = ' [different source]' if difference.different_source else ''
-        print(f'  {difference.change.value:22s} {difference.path}: {difference.message}{source}')
+    print('\n'.join(['', rule('Comparison with the old file', width, heavy=True), *differences_table(comparison.differences, width, items, old)]))
     counts = Counter(difference.change.value for difference in comparison.differences)
+    print(f'\nRebuilt {len(report.added)} entries from original files, copied {len(copied)} from the old file: {output}')
     print(f'Comparison with the old file: {comparison.identical} identical' + ''.join(f', {count} {change}' for change, count in sorted(counts.items())))
     return 0

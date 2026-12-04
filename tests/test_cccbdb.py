@@ -62,9 +62,9 @@ def test_parse_and_values() -> None:
     parsed = cccbdb.parse_cccbdb(page(modes=MODES, rotations=ROTATION))
     assert parsed.formula == 'CH4' and parsed.name == 'Methane' and parsed.state == '1A1' and parsed.heat_298 == '-70.00'
     assert parsed.references == {'1999Aaa': 'A. Author, J. Invented 1, 1 (1999) (DOI 10.0/x)'}
-    assert cccbdb.species_values(parsed) == ({'vib_modes': '2900 1500x2 3000x3 1300x3', 'rot_constants': '5.2x3'}, [])
+    assert cccbdb.species_values(parsed) == ({'vib_modes': '2900 1500x2 3000x3 1300x3', 'rot_constants': '5.2x3', 'symmetry_number': '12', 'linear': '0'}, [])
     empty = cccbdb.parse_cccbdb(page('H<sub>3</sub><sup>+</sup>', 'hydrogen trimer cation'))  # H3+: the tables without rows
-    assert empty.species == 'H3Ion1' and cccbdb.species_values(empty)[0] == {} and len(cccbdb.species_values(empty)[1]) == 2
+    assert empty.species == 'H3Ion1' and cccbdb.species_values(empty)[0] == {'symmetry_number': '12', 'linear': '0'} and len(cccbdb.species_values(empty)[1]) == 2  # the fixture's point group
 
 
 def test_download_store_explain_build(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -122,3 +122,30 @@ def test_identify(tmp_path: pathlib.Path) -> None:
     path.write_text(page(modes=MODES, rotations=ROTATION))
     found = identify(path)
     assert found.provider == 'cccbdb' and found.dataset == 'ch4' and found.species == ['CH4']
+
+
+def test_point_group_symmetry_number_and_linear() -> None:
+    expected = {
+        'TD': (12, False),
+        'Td': (12, False),
+        'D3H': (6, False),
+        'C2V': (2, False),
+        'C3V': (3, False),
+        'DINFH': (2, True),
+        'D∞h': (2, True),
+        'C*V': (1, True),
+        'CS': (1, False),
+        'OH': (24, False),
+        'D2D': (4, False),
+        'S4': (2, False),
+    }
+    for group, (sigma, linear) in expected.items():
+        assert (cccbdb.symmetry_number(group), cccbdb.is_linear(group)) == (sigma, linear), group
+    assert cccbdb.symmetry_number('XYZ') is None and cccbdb.symmetry_number('C2D') is None and cccbdb.is_linear('') is None
+    parsed = cccbdb.parse_cccbdb(page(modes=MODES, rotations=ROTATION))
+    assert parsed.point_group == 'TD'
+    cells, notes = cccbdb.species_values(parsed)
+    assert (cells['symmetry_number'], cells['linear'], notes) == ('12', '0', [])
+    from piclas_db.species_tables import convert  # noqa: PLC0415
+
+    assert convert('symmetry_number', 12.0) == {'SymmetryFactor': 12} and isinstance(convert('linear', 1.0)['LinearMolec'], int)

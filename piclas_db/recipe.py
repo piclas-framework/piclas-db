@@ -141,6 +141,7 @@ class Recipe:
     chemistry_models: dict[str, str] = field(default_factory=dict)  # name -> reference (AvailableChemistryModels)
     masses: str = 'record'  # 'composition': MassIC of molecules and ions from their atoms (piclas_db/derive.py)
     charges: str = 'data'  # 'name': ChargeIC from the name
+    structure: str = 'data'  # 'formula': NumOfAtoms, PolyatomicMol (and LinearMolec, SymmetryFactor of diatomic molecules) from the formula
 
     @property
     def requirements(self) -> list[Requirement]:
@@ -188,12 +189,12 @@ def parse_recipe(text: str, path: str) -> Recipe:
         raise RecipeError(f'cannot read recipe {path}: {e}') from e
     if not isinstance(data, dict):
         raise RecipeError(f'{path}: a recipe is a mapping with cross_sections, levels, species and reactions')
-    unknown = set(data) - {'cross_sections', 'levels', 'literature', 'species_parameters', 'species', 'reactions', 'chemistry_models', 'own_data', 'masses', 'charges', 'description', 'notes'}
+    unknown = set(data) - {'cross_sections', 'levels', 'literature', 'species_parameters', 'species', 'reactions', 'chemistry_models', 'own_data', 'masses', 'charges', 'structure', 'description', 'notes'}
     if unknown:
         raise RecipeError(f'{path}: unknown sections {", ".join(sorted(unknown))}')
 
     recipe = Recipe(path=str(path))
-    for key, allowed in (('masses', ('record', 'composition')), ('charges', ('data', 'name'))):
+    for key, allowed in (('masses', ('record', 'composition')), ('charges', ('data', 'name')), ('structure', ('data', 'formula'))):
         value = str(data.get(key, allowed[0]))
         if value not in allowed:
             raise RecipeError(f'{path}: {key}: {value!r} unknown ({" or ".join(allowed)})')
@@ -282,6 +283,8 @@ def parse_recipe(text: str, path: str) -> Recipe:
         recipe.own_data.append(own_source)
     for section in ('species', 'reactions'):
         values = data.get(section) or {}
+        if section == 'species' and isinstance(values, dict):
+            values = {name: {} if value is None else value for name, value in values.items()}  # 'electron:' without values: the species only
         if not isinstance(values, dict) or not all(isinstance(value, dict) for value in values.values()):
             raise RecipeError(f'{section}: mapping of names to attributes required')
         problems = name_problems(values, section)

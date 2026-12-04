@@ -22,6 +22,7 @@ one file. Data that differ and also have different references are marked as comi
 # Standard libraries
 # ----------------------------------------------------------------------------------------------------------------------------------
 import difflib
+import dataclasses
 from dataclasses import dataclass, field
 from enum import Enum, unique
 from typing import Optional
@@ -53,6 +54,25 @@ class Change(Enum):
 
 
 @dataclass(frozen=True)
+class LevelDifference:
+    """Numbers of a comparison of electronic levels, for tables (the message of the Difference says the same in words)"""
+
+    levels_a: int
+    levels_b: int
+    only_a: int = 0  # energies without a counterpart in the other file (0 when both have the same number of levels)
+    only_b: int = 0
+    degeneracies_a: float = 0.0  # sum of the degeneracies
+    degeneracies_b: float = 0.0
+    factor: Optional[float] = None  # all energies B = factor * A (different unit conversion)
+    energies_differ: int = 0  # energies outside the tolerance (same number of levels, no common factor)
+    max_deviation: Optional[float] = None
+    degeneracy_changes: int = 0  # levels of equal energy with another sum of degeneracies
+    first_change: Optional[tuple[float, float, float]] = None  # (energy in K, degeneracy in A, in B) of the first of them
+    ground_a: Optional[tuple[float, float]] = None  # (degeneracy, energy) of the lowest level, where it differs
+    ground_b: Optional[tuple[float, float]] = None
+
+
+@dataclass(frozen=True)
 class Difference:
     change: Change
     path: str  # path in the current layout
@@ -63,11 +83,14 @@ class Difference:
     value_a: str = ''
     value_b: str = ''
     relative: Optional[float] = None  # (B - A) / |A| of numeric scalars
+    levels: Optional[LevelDifference] = None  # electronic levels: the numbers behind the message
 
     def as_dict(self) -> dict[str, object]:
         data: dict[str, object] = {'change': self.change.value, 'path': self.path, 'message': self.message, 'different_source': self.different_source}
-        if self.item:
+        if self.item and self.levels is None:
             data.update({'item': self.item, 'a': self.value_a, 'b': self.value_b, 'relative': self.relative})
+        if self.levels is not None:
+            data['levels'] = dataclasses.asdict(self.levels)
         return data
 
 
@@ -198,7 +221,19 @@ def compare_levels(path: str, a: Species, b: Species, rtol: float) -> list[Diffe
             messages.append(f'{len(changed)} degeneracies differ (first: at {energy:.8g} K, {value_a:g} -> {value_b:g})')
         scaled = factor is not None and not np.isclose(factor, 1.0, rtol=rtol)
         change = Change.SCALED if scaled and len(messages) == 1 else Change.NUMERIC
-        return [Difference(change, path, '; '.join(messages), source)]
+        deviation = np.abs(levels_b[:, 1] - levels_a[:, 1]) / np.maximum(np.abs(levels_a[:, 1]), 1.0)
+        numbers = LevelDifference(
+            len(levels_a),
+            len(levels_b),
+            degeneracies_a=float(levels_a[:, 0].sum()),
+            degeneracies_b=float(levels_b[:, 0].sum()),
+            factor=factor if scaled else None,
+            energies_differ=0 if scaled else int(np.sum(deviation > rtol)),
+            max_deviation=None if scaled or not np.any(deviation > rtol) else float(deviation.max()),
+            degeneracy_changes=len(changed),
+            first_change=changed[0] if changed else None,
+        )
+        return [Difference(change, path, '; '.join(messages), source, item='ElectronicLevel', levels=numbers)]
 
     # Different number of levels: match energies after sorting, also after scaling with the ratio of the first excited levels
     energies_a, energies_b = np.sort(levels_a[:, 1]), np.sort(levels_b[:, 1])
@@ -219,7 +254,18 @@ def compare_levels(path: str, a: Species, b: Species, rtol: float) -> list[Diffe
     ground_a, ground_b = levels_a[np.argmin(levels_a[:, 1])], levels_b[np.argmin(levels_b[:, 1])]
     if not np.array_equal(ground_a, ground_b):
         message += f'; lowest level {ground_a.tolist()} -> {ground_b.tolist()}'
-    return [Difference(Change.NUMERIC, path, message, source)]
+    numbers = LevelDifference(
+        len(levels_a),
+        len(levels_b),
+        only_a=int((~matched_a).sum()),
+        only_b=int((~matched_b).sum()),
+        degeneracies_a=float(levels_a[:, 0].sum()),
+        degeneracies_b=float(levels_b[:, 0].sum()),
+        factor=factor,
+        ground_a=None if np.array_equal(ground_a, ground_b) else (float(ground_a[0]), float(ground_a[1])),
+        ground_b=None if np.array_equal(ground_a, ground_b) else (float(ground_b[0]), float(ground_b[1])),
+    )
+    return [Difference(Change.NUMERIC, path, message, source, item='ElectronicLevel', levels=numbers)]
 
 
 def degeneracy_differences(a: np.ndarray, b: np.ndarray, rtol: float) -> list[tuple[float, float, float]]:
