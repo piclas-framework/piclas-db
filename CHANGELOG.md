@@ -3,6 +3,18 @@
 piclas-db starts with version 0.1.0. The minor version (0.x.0) is incremented with each development step until the tool is
 feature complete, which will be released as version 1.0.0. The version is defined in `pyproject.toml` only.
 
+## 0.96.5
+
+* `build`/`rebuild`: an LXCat process name that a database has twice (Phelps N2: `E + N2 -> E + N2(rot), Excitation`, once in the
+  complete set) no longer gives the note `ROTATION/0.02 exists already, … skipped`, which read like a lost process; the note says
+  that the name is there twice, which one is used (the complete set's) and which is skipped, each with update time and points
+
+## 0.96.4
+
+* fix: `regrouped (not copied)` compared the LXCat process with its type, so N2(W3) (old header `…, Vibrational Excitation`, download
+  `…, Excitation`) was rebuilt as `ELECTRONIC/7.36` and its old `VIBRATION/7.36` copied too; now compared without the type after the
+  last comma, as the identification does
+
 ## 0.96.3
 
 * fix: `rebuild` copied an old excitation that it had rebuilt under another group, so the new file had both (Phelps N2:

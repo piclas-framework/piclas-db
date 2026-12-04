@@ -305,3 +305,32 @@ def test_excitation_kinds_and_ionization_without_products() -> None:
     assert 'single ionization' in report.notes[0]
     given = CrossSectionSelection(source=Requirement('lxcat', 'phelps/co2'), species='e / CO2', kinds={'E + CO2, Excitation': 'VIBRATION'})
     assert classify(process('E + CO2, Excitation', species='e / CO2'), given, report)[0] is vib  # the kind given in the recipe
+
+
+def test_process_name_twice_complete_set_used() -> None:
+    # Phelps N2 has 'E + N2 -> E + N2(rot), Excitation' twice: the one of the complete set is used, the note says why
+    from piclas_db.build import BuildReport, add_cross_sections  # noqa: PLC0415
+    from piclas_db.model import Database  # noqa: PLC0415
+    from piclas_db.schema import Schema  # noqa: PLC0415
+    from piclas_db.recipe import CrossSectionSelection  # noqa: PLC0415
+    from piclas_db.resolve import Requirement  # noqa: PLC0415
+    from piclas_db.sources.lxcat import LXCatFile, LXCatProcess  # noqa: PLC0415
+    from piclas_db.store import StoreEntry  # noqa: PLC0415
+
+    def rot(parameters: str, updated: str, points: int) -> LXCatProcess:
+        data = np.column_stack([np.linspace(0.02, 1.0, points), np.full(points, 1.0e-21)])
+        return LXCatProcess(database='Phelps database', type='EXCITATION', species='e / N2', process='E + N2 -> E + N2(rot), Excitation', parameters=parameters, updated=updated, data=data)
+
+    other, complete = rot('E = 0.02 eV', '2012-10-15 06:39:48', 22), rot('E = 0.02 eV, complete set', '2012-10-15 06:34:13', 25)
+    entry = StoreEntry(path=pathlib.Path('n2.xml'), meta={'file': 'lxcat/phelps/n2/n2.xml', 'sha256': '0' * 64})
+    file = LXCatFile(processes=[other, complete])
+    selection = CrossSectionSelection(source=Requirement(provider='lxcat', dataset='phelps/n2'), species='e / N2', database='Phelps', processes=['E + N2 -> E + N2(rot), Excitation'])
+    database, report = Database(path='new.h5', schema=Schema.SPECIES_DATABASE), BuildReport()
+    add_cross_sections(database, selection, [(other, file, entry), (complete, file, entry)], report)
+    [xsec] = database.collision_pairs['N2-electron'].cross_sections
+    assert (xsec.group, xsec.key, len(xsec.data)) == ('ROTATION', '0.02', 25)
+    expected = (
+        'N2-electron: ROTATION/0.02: E + N2 -> E + N2(rot), Excitation twice in Phelps database; the one of the complete set is used '
+        '(updated 2012-10-15 06:34:13, 25 points), the other skipped (updated 2012-10-15 06:39:48, 22 points)'
+    )
+    assert report.notes == [expected]

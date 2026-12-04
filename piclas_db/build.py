@@ -232,6 +232,7 @@ def add_cross_sections(database: Database, selection: CrossSectionSelection, fou
     pair = database.collision_pairs.setdefault(pair_name, CollisionPair(name=pair_name))
 
     used: list[StoreEntry] = []
+    taken: dict[int, LXCatProcess] = {}  # cross-section added here -> its LXCat process
     chosen = sorted(chosen, key=lambda item: 'complete set' not in item[0].parameters)  # of two processes with one name, the one of the complete set
     for process, file, entry in chosen:
         kind, group, key = classify(process, selection, report)
@@ -246,11 +247,22 @@ def add_cross_sections(database: Database, selection: CrossSectionSelection, fou
         if not key:  # e.g. a reaction whose products cannot be read from the LXCat text: no dataset name for PICLas
             report.notes.append(f'{pair_name}: {process.process}: no dataset name (no products or threshold in the LXCat text), skipped')
             continue
-        if any(existing.group == group and existing.key == key for existing in pair.cross_sections):
-            report.notes.append(f'{pair_name}: {group + "/" if group else ""}{key} exists already, {process.process} skipped')
+        existing = next((other for other in pair.cross_sections if other.group == group and other.key == key), None)
+        if existing is not None:
+            path = f'{group + "/" if group else ""}{key}'
+            kept = taken.get(id(existing))
+            if kept is not None and kept.process == process.process and 'complete set' in kept.parameters and 'complete set' not in process.parameters:
+                # LXCat has a process of this name twice (Phelps N2(rot)): the one of the complete set is used
+                report.notes.append(
+                    f'{pair_name}: {path}: {process.process} twice in {process.database}; the one of the complete set is used '
+                    f'(updated {kept.updated}, {len(kept.data)} points), the other skipped (updated {process.updated}, {len(process.data)} points)'
+                )
+            else:
+                report.notes.append(f'{pair_name}: {path} exists already, {process.process} skipped')
             continue
         provenance = Provenance(reference=reference(file, process.database), info=info(process), extra=source_provenance(entry))
         pair.cross_sections.append(CrossSection(kind=kind, key=key, data=process.data.copy(), group=group, threshold=value, provenance=provenance))
+        taken[id(pair.cross_sections[-1])] = process
         report.added.append(f'/Cross-Sections/{pair_name}/' + (f'{group}/' if group else '') + key + ('' if selection.source.dataset != ALL_DOWNLOADS else f' (from {entry.relative})'))
         if entry not in used:
             used.append(entry)

@@ -297,3 +297,8 @@ def test_identify_changed_lxcat_text(tmp_path: pathlib.Path) -> None:
     assert selection.processes == ['E + N2 -> E + N2(B3), Excitation', 'E + N2 -> E + N2(W3), Excitation']
     assert len(derivation.unresolved) == 2
     assert all('identified by threshold' in line for line in derivation.unresolved)
+    # the rebuild: both ELECTRONIC, the old VIBRATION datasets not copied (W3's old header has another type than the download)
+    assert main(['rebuild', str(old), '-o', str(tmp_path / 'new.h5'), '--allow-unreviewed', '--store', str(tmp_path / 'store')]) == 0
+    with h5py.File(tmp_path / 'new.h5') as h5:
+        assert sorted(h5['Cross-Sections/N2-electron/ELECTRONIC']) == ['7.35', '7.36']
+        assert 'VIBRATION' not in h5['Cross-Sections/N2-electron']

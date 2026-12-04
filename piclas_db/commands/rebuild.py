@@ -35,8 +35,7 @@ from piclas_db.git import GitError
 from piclas_db.guide import guide
 from piclas_db.model import CollisionPair, CrossSection, Database
 from piclas_db.readers import DatabaseReadError, read_database
-from piclas_db.rebuild import Derivation, derive, lxcat_header, recipe_yaml
-from piclas_db.sources.lxcat import canonical_process
+from piclas_db.rebuild import Derivation, derive, lxcat_header, recipe_yaml, without_type
 from piclas_db.recipe import RecipeError, parse_recipe
 from piclas_db.resolve import Origin, Requirement, resolve
 from piclas_db.common.style import rule, styled
@@ -49,11 +48,12 @@ EXCITATION_GROUPS = ('ROTATION', 'VIBRATION', 'ELECTRONIC')
 
 
 def lxcat_process(xsec: CrossSection) -> Optional[tuple[str, str]]:
-    """LXCat species and process of a cross-section (from its stored header), spelling of TXT and XML alike; None without header"""
+    """LXCat species and process of a cross-section (from its stored header), spelling of TXT and XML alike, without the type after
+    the last comma (Phelps N2(W3): 'Vibrational Excitation' in 2020, 'Excitation' now); None without header"""
     header = lxcat_header(xsec)
     if not header.get('SPECIES') or not header.get('PROCESS'):
         return None
-    return header['SPECIES'].replace(' ', ''), canonical_process(header['PROCESS']).replace(' ', '')
+    return header['SPECIES'].replace(' ', ''), without_type(header['PROCESS'])
 
 
 def regrouped_as(xsec: CrossSection, pair: CollisionPair) -> Optional[CrossSection]:
