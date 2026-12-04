@@ -3,6 +3,17 @@
 piclas-db starts with version 0.1.0. The minor version (0.x.0) is incremented with each development step until the tool is
 feature complete, which will be released as version 1.0.0. The version is defined in `pyproject.toml` only.
 
+## 0.96.3
+
+* fix: `rebuild` copied an old excitation that it had rebuilt under another group, so the new file had both (Phelps N2:
+  `VIBRATION/7.35` and `ELECTRONIC/7.35`; PICLas would count the excitation twice). An old ROTATION/VIBRATION/ELECTRONIC dataset
+  whose LXCat process (species and process of the header) is rebuilt under another group is no longer copied; listed in yellow as
+  `regrouped (not copied)  old path -> new group/key (process)`
+* `rebuild`: an old dataset whose LXCat header names no process of the store (LXCat changed the text, e.g. `…, Vibrational
+  Excitation` → `…, Excitation`, or the update time since) is identified by species and threshold (of several, the one with the
+  same state); printed in yellow as `identified …` and noted in the recipe. Before, such a dataset was left out of `processes:`
+  and copied with its old kind (N2(W3) at 7.36 eV stayed VIBRATION, A33)
+
 ## 0.96.2
 
 * `rebuild --explain --report`: the Markdown report has the `/Species` comparison too (one table, without colors)

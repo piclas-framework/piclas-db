@@ -18,6 +18,8 @@ The provenance stored in an old file is used to find out which original data it 
   (SPECIES: e / Ar) -> LXCat database and species; ion-neutral pairs without header (e.g. Ar-ArIon1) -> 'Ar^+ / Ar'
 * cross-sections with an LXCat header but without database name: identified by species, process and update time in the LXCat
   downloads of the store (the update time is unique per LXCat process)
+* cross-sections whose header names no process of the store (LXCat changed the text or the update time since): the one process of
+  the same species with the same state and threshold, or, if there is none, with the same threshold; noted in the recipe
 * electronic levels of atoms and atomic ions (and of species with a NIST reference, or all with --levels-from-nist) -> NIST ASD
 
 * reactions -> the rate table row (literature extraction) with the same C, n and T_d, preferably from the paper of one of the
@@ -38,7 +40,7 @@ from typing import Optional
 # ----------------------------------------------------------------------------------------------------------------------------------
 # Local imports
 # ----------------------------------------------------------------------------------------------------------------------------------
-from piclas_db.build import excitation_evidence
+from piclas_db.build import excitation_evidence, threshold
 from piclas_db.model import CrossSection, Database
 from piclas_db.recipe import CrossSectionSelection, LevelSelection, Recipe
 from piclas_db.resolve import Requirement
@@ -109,10 +111,13 @@ def fingerprint(species: str, process: str, updated: str) -> tuple[str, str, str
     return species.replace(' ', ''), canonical_process(process).replace(' ', ''), updated.strip()
 
 
-def lxcat_index(store: Store) -> dict[tuple[str, str, str], tuple[str, StoreEntry, str, LXCatProcess]]:
+Match = tuple[str, StoreEntry, str, LXCatProcess]  # database, download, the process as written there, the process
+
+
+def lxcat_index(store: Store) -> dict[tuple[str, str, str], Match]:
     """Every LXCat process in the store by species, process and update time (unique per process in LXCat) -> database, file, the
     process as written in the file"""
-    index: dict[tuple[str, str, str], tuple[str, StoreEntry, str, LXCatProcess]] = {}
+    index: dict[tuple[str, str, str], Match] = {}
     for entry in store.entries():
         if entry.meta.get('provider') != 'lxcat' or entry.meta.get('kind') != 'cross-sections':
             continue
@@ -124,6 +129,29 @@ def lxcat_index(store: Store) -> dict[tuple[str, str, str], tuple[str, StoreEntr
             if process.updated:
                 index[fingerprint(process.species, process.process, process.updated)] = (process.database, entry, process.process, process)
     return index
+
+
+def header_threshold(header: dict[str, str]) -> Optional[float]:
+    found = re.search(r'E\s*=\s*([0-9.eE+-]+)\s*eV', header.get('PARAM.', ''))
+    return float(found.group(1)) if found else None
+
+
+def without_type(process: str) -> str:
+    """'E + N2 -> E + N2(W3), Vibrational Excitation' -> 'E+N2->E+N2(W3)' (the type after the last comma varies between versions)"""
+    return canonical_process(process).rsplit(',', 1)[0].replace(' ', '')
+
+
+def identify_changed(index: dict[tuple[str, str, str], Match], header: dict[str, str], database: Optional[str]) -> Optional[Match]:
+    """The process of the store that an old header names whose text or update time LXCat has changed since: same species and
+    threshold, of the given database; with the same state if several; None unless exactly one"""
+    value = header_threshold(header)
+    if value is None or not header.get('SPECIES') or not header.get('PROCESS'):
+        return None
+    species = header['SPECIES'].replace(' ', '')
+    candidates = {(match[0], match[2]): match for key, match in index.items() if key[0] == species and threshold(match[3]) == value and (database is None or match[0].lower().startswith(database.lower()))}
+    if len(candidates) > 1:
+        candidates = {key: match for key, match in candidates.items() if without_type(match[2]) == without_type(header['PROCESS'])}
+    return next(iter(candidates.values())) if len(candidates) == 1 else None
 
 
 def derive(database: Database, store: Store, levels_from_nist: bool = False) -> Derivation:
@@ -148,6 +176,12 @@ def derive(database: Database, store: Store, levels_from_nist: bool = False) -> 
             lxcat = lxcat_database(xsec, pair.provenance.reference) or (known.get(species.replace(' ', '')) if species and xsec.provenance.info else None)
             header = lxcat_header(xsec)
             match = index.get(fingerprint(header.get('SPECIES', ''), header.get('PROCESS', ''), header.get('UPDATED', ''))) if header.get('UPDATED') else None
+            if match is None and header and xsec.group in ('VIBRATION', 'ELECTRONIC', 'ROTATION'):
+                match = identify_changed(index, header, lxcat)
+                if match is not None:
+                    derivation.unresolved.append(
+                        f'/Cross-Sections/{name}: identified by threshold as {match[2]!r} ({match[3].updated or "no update time"}); the old header says {header["PROCESS"]!r} ({header.get("UPDATED") or "no update time"})'
+                    )
             if lxcat is None and match is not None:
                 # Identified by the LXCat header (species, process and update time) in a download in the store
                 lxcat = re.split(r'\s+database|\s*\(', match[0], maxsplit=1)[0].strip()

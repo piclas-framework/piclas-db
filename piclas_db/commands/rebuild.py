@@ -18,6 +18,7 @@ import copy
 import pathlib
 import shutil
 from collections import Counter
+from typing import Optional
 
 # ----------------------------------------------------------------------------------------------------------------------------------
 # Third-party libraries
@@ -32,9 +33,10 @@ from piclas_db.build import BuildError, build
 from piclas_db.compare import compare
 from piclas_db.git import GitError
 from piclas_db.guide import guide
-from piclas_db.model import CollisionPair, Database
+from piclas_db.model import CollisionPair, CrossSection, Database
 from piclas_db.readers import DatabaseReadError, read_database
-from piclas_db.rebuild import Derivation, derive, recipe_yaml
+from piclas_db.rebuild import Derivation, derive, lxcat_header, recipe_yaml
+from piclas_db.sources.lxcat import canonical_process
 from piclas_db.recipe import RecipeError, parse_recipe
 from piclas_db.resolve import Origin, Requirement, resolve
 from piclas_db.common.style import rule, styled
@@ -43,8 +45,29 @@ from piclas_db.writer import write_database
 # ==================================================================================================================================
 
 
-def copy_not_rebuilt(old: Database, new: Database) -> list[str]:
-    """Copy everything that was not rebuilt from original files, so that the new file is complete; returns what was copied"""
+EXCITATION_GROUPS = ('ROTATION', 'VIBRATION', 'ELECTRONIC')
+
+
+def lxcat_process(xsec: CrossSection) -> Optional[tuple[str, str]]:
+    """LXCat species and process of a cross-section (from its stored header), spelling of TXT and XML alike; None without header"""
+    header = lxcat_header(xsec)
+    if not header.get('SPECIES') or not header.get('PROCESS'):
+        return None
+    return header['SPECIES'].replace(' ', ''), canonical_process(header['PROCESS']).replace(' ', '')
+
+
+def regrouped_as(xsec: CrossSection, pair: CollisionPair) -> Optional[CrossSection]:
+    """The rebuilt cross-section of the same LXCat process under another excitation group (e.g. the old file's VIBRATION/7.35, an
+    electronic excitation N2(B3), rebuilt as ELECTRONIC/7.35); copying the old one too would make PICLas count the process twice"""
+    process = lxcat_process(xsec)
+    if xsec.group not in EXCITATION_GROUPS or process is None:
+        return None
+    return next((other for other in pair.cross_sections if other.group in EXCITATION_GROUPS and other.group != xsec.group and lxcat_process(other) == process), None)
+
+
+def copy_not_rebuilt(old: Database, new: Database, regrouped: Optional[list[str]] = None) -> list[str]:
+    """Copy everything that was not rebuilt from original files, so that the new file is complete; returns what was copied.
+    Excitations rebuilt under another group are not copied; they are listed in 'regrouped' (old -> new path, the LXCat process)"""
     copied = []
     for name, species in old.species.items():
         rebuilt = name in new.species
@@ -73,6 +96,12 @@ def copy_not_rebuilt(old: Database, new: Database) -> list[str]:
         kinds = {xsec.kind for xsec in target_pair.cross_sections}
         for xsec in pair.cross_sections:
             if (xsec.group, xsec.key) not in present and not (xsec.group is None and xsec.kind in kinds):
+                other = regrouped_as(xsec, target_pair)
+                if other is not None:
+                    if regrouped is not None:
+                        header = lxcat_header(xsec)
+                        regrouped.append(f'/Cross-Sections/{name}/{xsec.group}/{xsec.key} -> {other.group}/{other.key} ({header["PROCESS"]})')
+                    continue
                 target_pair.cross_sections.append(copy.deepcopy(xsec))
                 copied.append(f'/Cross-Sections/{name}/' + (f'{xsec.group}/' if xsec.group else '') + xsec.key)
     missing_reactions = [name for name in old.reactions if name not in new.reactions]
@@ -250,7 +279,8 @@ def run(args: argparse.Namespace) -> int:
     except BuildError as e:
         print(f'ERROR: {e}')
         return 1
-    copied = copy_not_rebuilt(old, new)
+    regrouped: list[str] = []
+    copied = copy_not_rebuilt(old, new, regrouped)
     sources = [(str(resolution.requirement), resolution.entry.relative, str(resolution.entry.meta.get('sha256')), resolution.entry.meta.get('retrieved')) for resolution in resolutions if resolution.entry is not None]
     record = provenance.create(f'rebuild {args.source}', recipe_text=recipe_text, sources=sources, input_file=(pathlib.Path(args.source), old.schema.name))
     try:
@@ -261,6 +291,11 @@ def run(args: argparse.Namespace) -> int:
     print(f'\nRebuilt {len(report.added)} entries from original files, copied {len(copied)} from the old file: {output}')
     for line in copied:
         print(f'  copied (not rebuilt)  {line}')
+    for line in derivation.unresolved:
+        if 'identified by threshold' in line:
+            print(styled(f'  identified  {line}', 'check'))
+    for line in regrouped:
+        print(styled(f'  regrouped (not copied)  {line}', 'check'))
     for line in report.notes:
         print(f'  note  {line}')
 

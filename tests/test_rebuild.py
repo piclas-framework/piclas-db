@@ -234,3 +234,66 @@ def test_guide_atct_default_ids(tmp_path: pathlib.Path, capsys: pytest.CaptureFi
     out = capsys.readouterr().out
     assert 'ATcT ID' in out and 'Ar⁺' in out and '14791-69-6*0' in out and 'H₃⁺' in out
     assert 'piclas-db fetch --need atct/74-82-8-0' in out and '# downloads them into the store' in out
+
+
+N2_HEADER = (
+    'SPECIES: e / N2\nPROCESS: E + N2 -> E + N2({state}), {suffix}\nPARAM.:  E = {e} eV, complete set\nCOMMENT: Vibrational N2 {comment}-CARTWRIGHT 1977.\nUPDATED: {updated}\nCOLUMNS: Energy (eV) | Cross section (m2)\n'
+)
+N2_PROCESSES = (('B3', 'Excitation', 7.35, 'B3PI', '2010-02-25 15:22:09'), ('W3', 'Vibrational Excitation', 7.36, 'W3DELTA', '2010-02-25 15:22:45'))
+
+
+def test_rebuild_regrouped_excitations_not_copied(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # The old file has the electronic excitations N2(B3), N2(W3) as VIBRATION (A33, Phelps); the rebuild makes them ELECTRONIC and
+    # must not copy the old VIBRATION datasets as well (PICLas would count each excitation twice)
+    blocks = ''.join(
+        f'EXCITATION\nN2 -> N2({state})\n {e}\n'
+        + N2_HEADER.format(state=state, suffix=suffix, e=e, comment=comment, updated=updated)
+        + f'-----------------------------\n {e}\t0.0\n 1.0e+2\t1.0e-21\n-----------------------------\n\n'
+        for state, suffix, e, comment, updated in N2_PROCESSES
+    )
+    text = LXCAT.split('xxxx', 1)[0].replace('Test-A database', 'Phelps database').replace('- Test-B database, www.lxcat.net, retrieved on June 1, 2026.\n', '')
+    downloads = tmp_path / 'Downloads'
+    downloads.mkdir()
+    (downloads / 'n2.txt').write_text(text + 'x' * 56 + '\nDATABASE:         Phelps database\nPERMLINK:         www.lxcat.net/Phelps\n' + 'x' * 56 + '\n\n' + blocks + 'x' * 56 + '\n')
+    assert main(['import', '--source-dir', str(downloads), '--store', str(tmp_path / 'store')]) == 0
+    old = tmp_path / 'old.h5'
+    with h5py.File(old, 'w') as h5:
+        for state, suffix, e, _, updated in N2_PROCESSES:
+            dataset = h5.create_dataset(f'Cross-Sections/N2-electron/VIBRATION/{e}', data=np.array([[e, 0.0], [100.0, 1.0e-21]]))
+            header = {'SPECIES': 'e / N2', 'PROCESS': f'E + N2 -> E + N2({state}), {suffix}', 'PARAM.': f'E = {e} eV, complete set', 'UPDATED': updated}
+            dataset.attrs['Info'] = str(header)
+        h5['Cross-Sections/N2-electron'].attrs['Reference'] = 'Phelps database, www.lxcat.net, retrieved on February 18, 2020.'
+    capsys.readouterr()
+    assert main(['rebuild', str(old), '-o', str(tmp_path / 'new.h5'), '--allow-unreviewed', '--store', str(tmp_path / 'store')]) == 0
+    out = capsys.readouterr().out
+    with h5py.File(tmp_path / 'new.h5') as h5:
+        assert sorted(h5['Cross-Sections/N2-electron/ELECTRONIC']) == ['7.35', '7.36']
+        assert 'VIBRATION' not in h5['Cross-Sections/N2-electron']
+    assert 'regrouped (not copied)  /Cross-Sections/N2-electron/VIBRATION/7.36 -> ELECTRONIC/7.36 (E + N2 -> E + N2(W3), Vibrational Excitation)' in out
+    assert 'copied (not rebuilt)  /Cross-Sections/N2-electron/VIBRATION' not in out
+
+
+def test_identify_changed_lxcat_text(tmp_path: pathlib.Path) -> None:
+    # The old header of N2(W3) names another type and update time than the current download: identified by species and threshold
+    blocks = ''.join(
+        f'EXCITATION\nN2 -> N2({state})\n {e}\n'
+        + N2_HEADER.format(state=state, suffix='Excitation', e=e, comment=comment, updated='2024-01-01 00:00:00')
+        + f'-----------------------------\n {e}\t0.0\n 1.0e+2\t1.0e-21\n-----------------------------\n\n'
+        for state, _, e, comment, _ in N2_PROCESSES
+    )
+    downloads = tmp_path / 'Downloads'
+    downloads.mkdir()
+    head = LXCAT.split('xxxx', 1)[0].replace('Test-A database', 'Phelps database').replace('- Test-B database, www.lxcat.net, retrieved on June 1, 2026.\n', '')
+    (downloads / 'n2.txt').write_text(head + 'x' * 56 + '\nDATABASE:         Phelps database\nPERMLINK:         www.lxcat.net/Phelps\n' + 'x' * 56 + '\n\n' + blocks + 'x' * 56 + '\n')
+    assert main(['import', '--source-dir', str(downloads), '--store', str(tmp_path / 'store')]) == 0
+    old = tmp_path / 'old.h5'
+    with h5py.File(old, 'w') as h5:
+        for state, suffix, e, _, updated in N2_PROCESSES:
+            dataset = h5.create_dataset(f'Cross-Sections/N2-electron/VIBRATION/{e}', data=np.array([[e, 0.0], [100.0, 1.0e-21]]))
+            dataset.attrs['Info'] = str({'SPECIES': 'e / N2', 'PROCESS': f'E + N2 -> E + N2({state}), {suffix}', 'PARAM.': f'E = {e} eV, complete set', 'UPDATED': updated})
+    derivation = derive(read_database(old), Store(tmp_path / 'store'))
+    [selection] = derivation.recipe.cross_sections
+    assert selection.database == 'Phelps'
+    assert selection.processes == ['E + N2 -> E + N2(B3), Excitation', 'E + N2 -> E + N2(W3), Excitation']
+    assert len(derivation.unresolved) == 2
+    assert all('identified by threshold' in line for line in derivation.unresolved)
