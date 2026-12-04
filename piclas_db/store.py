@@ -138,8 +138,9 @@ class Store:
         stamp = retrieved.isoformat() if retrieved else 'undated'
         return directory / f'{stamp}_{checksum[:8]}{suffix}'
 
-    def add(self, source: pathlib.Path, identified: Identified, retrieved: Optional[datetime.date] = None, by: Optional[str] = None) -> StoreEntry:
-        """Copy a file into the store and write its meta.yaml; the caller checks for duplicates first"""
+    def add(self, source: pathlib.Path, identified: Identified, retrieved: Optional[datetime.date] = None, by: Optional[str] = None, commit: bool = True) -> StoreEntry:
+        """Copy a file into the store and write its meta.yaml; the caller checks for duplicates first. commit=False leaves it
+        uncommitted, for a review first (piclas-db store --commit)"""
         checksum = sha256(source)
         retrieved = retrieved or identified.retrieved
         target = self.target(identified, checksum, source.suffix or '.txt', retrieved)
@@ -165,7 +166,7 @@ class Store:
         with meta_file.open('w', encoding='utf-8') as file:
             yaml.safe_dump(meta, file, sort_keys=False, allow_unicode=True, width=1000)
         self.write_index()
-        if self.is_repository:
+        if self.is_repository and commit:
             message = f'Add {identified.provider} {identified.kind} {identified.dataset} (retrieved {meta["retrieved"] or "unknown"}, sha256 {checksum[:8]})'
             git.commit(self.root, [target, meta_file], message)
         return StoreEntry(path=target, meta=meta)

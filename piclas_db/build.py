@@ -41,7 +41,7 @@ import numpy as np
 # Local imports
 # ----------------------------------------------------------------------------------------------------------------------------------
 from piclas_db.model import CollisionPair, CrossSection, Database, Provenance, Reaction, Species, XSecKind
-from piclas_db.recipe import ALL_DOWNLOADS, CrossSectionSelection, LevelSelection, LiteratureSelection, Recipe, SpeciesParameterSelection
+from piclas_db.recipe import ALL_DOWNLOADS, CrossSectionSelection, DiffusionSelection, LevelSelection, LiteratureSelection, Recipe, SpeciesParameterSelection
 from piclas_db.reference import CM_TO_K, EV_TO_K
 from piclas_db.resolve import Origin, Requirement, Resolution
 from piclas_db.schema import Schema
@@ -556,6 +556,8 @@ def build(recipe: Recipe, resolutions: list[Resolution], allow_unreviewed: bool 
         origin = ['own data'] * (stored is not None) + ['ATcT'] * bool((attributes or {}).get('atct')) + ['recipe'] * bool(own)
         if origin:  # a derived recipe names every species of the old file, also those without values from the store
             report.added.append(f'/Species/{name} ({", ".join(origin)})')
+    for diffusion_selection in recipe.diffusion:
+        add_diffusion(database, diffusion_selection, entries, report)
     add_dissociation(database, recipe, entries, report)
     for parameter_selection in recipe.species_parameters:
         add_species_parameters(database, parameter_selection, entries, report, allow_unreviewed)
@@ -575,6 +577,33 @@ def build(recipe: Recipe, resolutions: list[Resolution], allow_unreviewed: bool 
         report.added.append(f'/Reactions/{name} (from the recipe)')
     add_reactions(database, recipe, entries, report, allow_unreviewed)
     return database, report
+
+
+def add_diffusion(database: Database, selection: DiffusionSelection, entries: dict[str, Optional[StoreEntry]], report: BuildReport) -> None:
+    """A /Diffusion-Coefficients set from a BOLSIG+ result in the store (sources/bolsig.py)"""
+    from piclas_db.model import DiffusionSet  # noqa: PLC0415
+    from piclas_db.sources import bolsig  # noqa: PLC0415
+
+    entry = entries[str(selection.source)]
+    assert entry is not None
+    try:
+        result = bolsig.parse_output(entry.path.read_text(encoding='utf-8', errors='replace'))
+    except bolsig.BolsigError as e:
+        raise BuildError(f'{selection.source}: {e}') from e
+    wanted = selection.datasets or ['DIFFUSION', 'IONIZATION', 'MOBILITY']
+    found = bolsig.datasets(result, wanted)
+    missing = [name for name in wanted if name not in found]
+    if missing:
+        raise BuildError(f'{selection.source}: no {", ".join(missing)} in the BOLSIG+ result')
+    settings = entry.meta.get('settings') or {}
+    parameters = [['Tgas', f'{settings.get("gas_temperature", "?")}K'], ['EEDF', 'non-Maxwellian'], ['Point distribution', str(settings.get('distribution', '?'))]]
+    origin = str(entry.meta.get('cross_sections_from') or '')
+    reference = f'BOLSIG+ {result.version} ({bolsig.REFERENCE}) with the {selection.database} cross-sections' + (f' (LXCat, {origin})' if origin else '')
+    diffusion = DiffusionSet(
+        pair=selection.pair, database=selection.database, datasets=found, provenance=Provenance(reference=reference, extra={'* Parameters': np.array(parameters, dtype=object), **source_provenance(entry)})
+    )
+    database.diffusion = [item for item in database.diffusion if (item.pair, item.database) != (selection.pair, selection.database)] + [diffusion]
+    report.added.append(f'/Diffusion-Coefficients/{selection.pair}/{selection.database} ({", ".join(found)}; {selection.source})')
 
 
 def add_dissociation(database: Database, recipe: Recipe, entries: dict[str, Optional[StoreEntry]], report: BuildReport) -> None:

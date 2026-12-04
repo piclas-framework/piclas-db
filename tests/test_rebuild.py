@@ -449,3 +449,30 @@ def test_levels_table() -> None:
     assert any(re.search(r'│ Ar +│ +4 │ +5 │ +1 │ +2 │ +10 │ +15 │ × 1\.0000323', line) for line in lines)
     assert any(re.search(r'│ ArIon1 .*× 1\.000225\d* \(all\) +│ 1: at 0 K 1 → 4', line) for line in lines)
     assert any(re.search(r'│ CIon2 .*1 differ, max 5\.0e-06', line) for line in lines)
+
+
+def test_guide_bolsig_menu(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # The electron cross-section sets of the store, one per database ('test-a+test-b/ar' gives test-a/ar), the old file's sets
+    # (presets) with their settings; Enter: the guide once, the others with settings and file name
+    from piclas_db.guide import bolsig_menu, bolsig_sets, bolsig_settings  # noqa: PLC0415
+
+    downloads = tmp_path / 'Downloads'
+    downloads.mkdir()
+    (downloads / 'argon.txt').write_text(LXCAT)
+    assert main(['import', '--source-dir', str(downloads), '--store', str(tmp_path / 'store')]) == 0
+    store = Store(tmp_path / 'store')
+    sets = bolsig_sets(store)
+    assert [item[0] for item in sets][:2] == ['test-a/ar', 'test-b/ar'] and all(item[3] for item in sets[:2])  # the store's sets first
+    assert not any(item[3] for item in sets[2:]) and 'biagi-v7.1/o2' in [item[0] for item in sets]  # then the suggestions, to download
+    assert bolsig_settings('biagi-v7.1/ar') == 'Tgas 300 K, E/N 0.1-1000 Td, 13 points, non-Maxwellian EEDF, exponential point distribution (as in SpeciesDatabase.h5)'
+    assert bolsig_settings('test-a/ar').startswith('no set of SpeciesDatabase.h5 uses test-a/ar')
+    capsys.readouterr()
+    keys = iter([' ', 'down', ' ', 'enter'])
+    bolsig_menu(lambda _: 'q', lambda: next(keys), store)  # BOLSIG+ not installed, no ZIP: go on without it (the guide)
+    out = capsys.readouterr().out
+    assert 'Select the cross-section sets to run BOLSIG+ on (2 in the store, ' in out and 'its result (bolsig/<database>/<target>) is in the store' in out
+    assert 'bolsig/test-a/ar (BOLSIG+' in out
+    assert 'The same for the other sets:' in out and 'test-b/ar: no set of SpeciesDatabase.h5 uses test-b/ar' in out
+    guide_text = '\n'.join(guide(Requirement.parse('bolsig/biagi-v7.1/ar')))
+    assert 'Settings: Tgas 300 K, E/N 0.1-1000 Td, 13 points, non-Maxwellian EEDF' in guide_text
+    assert 'piclas-db guide lxcat/biagi-v7.1/ar' in guide_text and 'Select the database' not in guide_text

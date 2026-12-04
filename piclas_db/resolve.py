@@ -206,7 +206,126 @@ def download_janaf(store: Store, requirement: Requirement) -> Optional[StoreEntr
         return None
 
 
-AUTOMATIC = {'atct': download_atct, 'nist-asd': download_nist, 'cccbdb': download_cccbdb, 'nist-janaf': download_janaf}  # providers whose originals piclas-db downloads itself
+def run_bolsig(store: Store, requirement: Requirement) -> Optional[StoreEntry]:
+    """A BOLSIG+ result 'bolsig/<database>/<target>': bolsigminus (installed by piclas-db guide from the downloaded ZIP) run on the
+    LXCat download of the store with the database and target; the settings of SpeciesDatabase.h5 for its sets (guide presets).
+    None if BOLSIG+ is not installed or the cross-sections are not in the store"""
+    from piclas_db.sources import bolsig  # noqa: PLC0415
+
+    program = bolsig.installed()
+    if program is None:
+        print(f'  {requirement}: BOLSIG+ is not installed (piclas-db guide: BOLSIG+ installs it from the downloaded ZIP)')
+        return None
+    try:
+        return bolsig_entry(store, requirement, program)
+    except bolsig.BolsigError as e:
+        print(f'  BOLSIG+ run for {requirement} failed: {str(e).splitlines()[0]}')
+        return None
+
+
+def lxcat_source(store: Store, database: str, target: str) -> tuple[StoreEntry, list]:
+    """The newest LXCat download of the store with the database (slug, e.g. biagi-v7.1) and electron-impact data of the target, and
+    the processes of that database"""
+    from piclas_db.sources import bolsig  # noqa: PLC0415
+    from piclas_db.sources.identify import database_slug  # noqa: PLC0415
+    from piclas_db.sources.lxcat import load_lxcat  # noqa: PLC0415
+
+    found = []
+    for entry in store.entries():
+        if entry.meta.get('provider') != 'lxcat' or entry.meta.get('kind') != 'cross-sections':
+            continue
+        if database not in str(entry.meta.get('dataset', '')).partition('/')[0].split('+'):
+            continue
+        processes = [process for process in load_lxcat(entry.path).processes if database_slug(process.database) == database]
+        chosen = bolsig.select(processes, target)
+        if chosen:
+            found.append((entry, chosen))
+    if not found:
+        raise bolsig.BolsigError(f'no LXCat cross-sections of {database} for e / {target} in the store (piclas-db guide lxcat/{database}/{target.lower()})')
+    return max(found, key=lambda item: str(item[0].meta.get('retrieved') or ''))
+
+
+def bolsig_entry(store: Store, requirement: Requirement, program: pathlib.Path) -> StoreEntry:
+    import tempfile  # noqa: PLC0415
+
+    from piclas_db import config  # noqa: PLC0415
+    from piclas_db.guide import formula, guides  # noqa: PLC0415
+    from piclas_db.sources import bolsig  # noqa: PLC0415
+    from piclas_db import check_plot  # noqa: PLC0415
+    from piclas_db.sources.identify import Identified  # noqa: PLC0415
+    from piclas_db.store import sha256  # noqa: PLC0415
+
+    database, _, target_slug = requirement.dataset.partition('/')
+    target = formula(target_slug)
+    source, processes = lxcat_source(store, database, target)
+    preset = (guides()['bolsig'].get('presets') or {}).get(requirement.dataset.lower())
+    settings = bolsig.parse_settings(preset) if preset else bolsig.Settings()
+    by = config.require_identity()
+    with tempfile.TemporaryDirectory() as directory, progress(f'running BOLSIG+ for {requirement} ({settings.describe()})'):
+        run = bolsig.run(program, settings, processes, target, pathlib.Path(directory))
+        result = bolsig.parse_output(run.output)
+        path = pathlib.Path(directory) / f'bolsig-{database}-{target_slug}.txt'
+        path.write_text(run.output, encoding='utf-8')
+        plot = check_plot.bolsig_pdf(pathlib.Path.cwd() / f'bolsig-{database}-{target_slug}.check.pdf', bolsig.datasets(result), f'BOLSIG+ {result.version}: {database} {target} ({settings.describe()})')
+        existing = store.find(sha256(path))
+        if existing is not None:  # the same result as before (BOLSIG+ is deterministic): not stored twice
+            print(f'  {requirement}: the same result is already in the store ({existing.relative}), not added again')
+            REVIEW.append(Review(existing, plot, added=False))
+            return existing
+        identified = Identified(
+            provider='bolsig',
+            kind='transport',
+            dataset=requirement.dataset,
+            species=[target],
+            details={
+                'bolsig_version': result.version,
+                'settings': {'gas_temperature': settings.gas_temperature, 'en_min': settings.en_min, 'en_max': settings.en_max, 'points': settings.points, 'distribution': bolsig.DISTRIBUTIONS[settings.distribution]},
+                'settings_from': 'SpeciesDatabase.h5 (guide preset)' if preset else 'defaults',
+                'cross_sections_from': f'{source.relative} (sha256 {str(source.meta.get("sha256"))[:8]})',
+                'processes': [process.process for process in processes],
+                'script': run.script,
+            },
+        )
+        entry = store.add(path, identified, retrieved=datetime.date.today(), by=by, commit=False)  # committed after a review
+        REVIEW.append(Review(entry, plot, added=True))
+        return entry
+
+
+@dataclass
+class Review:
+    """A file computed into the store (BOLSIG+), left uncommitted for a review: the stored file and its picture"""
+
+    entry: StoreEntry
+    plot: pathlib.Path
+    added: bool  # False: an identical result was already in the store
+
+
+REVIEW: list[Review] = []  # the computed files of this run of piclas-db (fetch prints them with the commands to commit them)
+
+
+def review_lines(store: Store) -> list[str]:
+    """What to look at and how to commit, after computed files were added to the store (empty if none)"""
+    from piclas_db.common.style import command_line, styled  # noqa: PLC0415
+
+    if not REVIEW:
+        return []
+    added = [item for item in REVIEW if item.added]
+    lines = ['', styled('Review before committing:', 'heading'), styled('  pictures:', 'quiet')]
+    lines += [f'    {item.plot}' for item in REVIEW]
+    if added:
+        lines.append(styled('  added to the store, not committed yet:', 'quiet'))
+        for item in added:
+            lines += [f'    {item.entry.relative}', f'    {item.entry.relative}.meta.yaml']
+    lines.append(command_line('xdg-open ' + ' '.join(str(item.plot) for item in REVIEW), 'look at the results', indent=2))
+    if added and store.is_repository:
+        lines.append(command_line('piclas-db store --commit', 'commit them into the store (only files whose checksum is right)', indent=2))
+        lines.append(command_line('piclas-db push', 'then into the private repository', indent=2))
+    elif added:
+        lines.append(styled('  (the store is not connected to a private repository: nothing to commit)', 'quiet'))
+    return lines
+
+
+AUTOMATIC = {'atct': download_atct, 'nist-asd': download_nist, 'cccbdb': download_cccbdb, 'nist-janaf': download_janaf, 'bolsig': run_bolsig}  # providers whose originals piclas-db gets itself (BOLSIG+: runs it)
 
 
 def synchronize(store: Store, url: Optional[str]) -> str:

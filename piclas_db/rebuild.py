@@ -232,7 +232,27 @@ def derive(database: Database, store: Store, levels_from_nist: bool = False) -> 
         else:
             derivation.unresolved.append(f'{path}: molecule, not in NIST ASD (molecular constants, e.g. Huber and Herzberg 1979: not implemented yet)')
     add_atct_species(derivation, database, store)
+    add_diffusion_sets(derivation, database, store)
     return derivation
+
+
+def add_diffusion_sets(derivation: Derivation, database: Database, store: Store) -> None:
+    """/Diffusion-Coefficients from BOLSIG+: a set of the old file (<target>-electron/<database>) is rebuilt from a BOLSIG+ result
+    in the store, or by running BOLSIG+ if it is installed (piclas-db guide); otherwise it is copied (the rebuild names the guide)"""
+    from piclas_db.recipe import DiffusionSelection  # noqa: PLC0415
+    from piclas_db.sources import bolsig  # noqa: PLC0415
+    from piclas_db.sources.identify import database_slug  # noqa: PLC0415
+
+    results = {str(entry.meta.get('dataset')) for entry in store.entries() if entry.meta.get('provider') == 'bolsig'}
+    runnable = bolsig.installed() is not None
+    for diffusion in database.diffusion:
+        target = diffusion.pair.removesuffix('-electron')
+        dataset = f'{database_slug(diffusion.database)}/{target.lower()}'
+        if dataset in results or runnable:
+            names = [name for name in diffusion.datasets if name in bolsig.QUANTITIES]
+            derivation.recipe.diffusion.append(DiffusionSelection(source=Requirement('bolsig', dataset), pair=diffusion.pair, database=diffusion.database, datasets=names))
+        else:
+            derivation.unresolved.append(f'/Diffusion-Coefficients/{diffusion.pair}/{diffusion.database}: no BOLSIG+ result in the store and BOLSIG+ not installed: piclas-db guide bolsig/{dataset}')
 
 
 def add_atct_species(derivation: Derivation, database: Database, store: Store) -> None:
@@ -439,6 +459,8 @@ def recipe_yaml(recipe: Recipe, unresolved: list[str], alternatives: tuple[str, 
         data['structure'] = recipe.structure
     if recipe.species:
         data['species'] = {name: dict(attributes) or None for name, attributes in recipe.species.items()}
+    if recipe.diffusion:
+        data['diffusion'] = [{'source': str(selection.source), 'pair': selection.pair, 'database': selection.database} | ({'datasets': selection.datasets} if selection.datasets else {}) for selection in recipe.diffusion]
     if recipe.species_parameters:
         data['species_parameters'] = [{'source': str(selection.source), 'attributes': selection.attributes, 'species': selection.species} for selection in recipe.species_parameters]
     if recipe.chemistry_models:

@@ -72,6 +72,7 @@ class Row:
     cells: list[str]
     colors: list[Optional[str]] = field(default_factory=list)  # per cell, None: default
     marks: dict[int, str] = field(default_factory=dict)  # per cell: a pattern whose matches get a background (paint_marked)
+    mark_colors: dict[int, str] = field(default_factory=dict)  # per cell: the color of its matches (default: alert, white on red)
     group_start: bool = False  # thin separator line above this row
 
 
@@ -100,7 +101,7 @@ def render(headers: list[str], rows: list[Row], width: Optional[int] = None, shr
         parts = [line * (size + 2) + ((line if index in joined else middle) if index < columns - 1 else '') for index, size in enumerate(widths)]
         return paint(left + ''.join(parts) + right, 'dim', color)
 
-    def lines_of(cells: list[str], colors: list[Optional[str]], bold: bool = False, marks: Optional[dict[int, str]] = None) -> list[str]:
+    def lines_of(cells: list[str], colors: list[Optional[str]], bold: bool = False, marks: Optional[dict[int, str]] = None, mark_colors: Optional[dict[int, str]] = None) -> list[str]:
         wrapped = [[part for piece in cell.split('\n') for part in textwrap.wrap(piece, size, break_long_words=True, break_on_hyphens=False) or ['']] for cell, size in zip(cells, widths, strict=True)]
         out = []
         for line in range(max(len(parts) for parts in wrapped)):
@@ -109,7 +110,7 @@ def render(headers: list[str], rows: list[Row], width: Optional[int] = None, shr
                 text = parts[line] if line < len(parts) else ''
                 text = text.rjust(widths[index]) if index in align_right else text.ljust(widths[index])
                 tint = 'bold' if bold else (colors[index] if index < len(colors) else None)
-                texts.append(paint_marked(text, tint, (marks or {}).get(index), color))
+                texts.append(paint_marked(text, tint, (marks or {}).get(index), color, mark=(mark_colors or {}).get(index, 'alert')))
             bar = paint('│', 'dim', color)
             body = ''.join(text + ((' ' * 3 if index in joined else f' {bar} ') if index < columns - 1 else '') for index, text in enumerate(texts))
             out.append(f'{bar} {body} {bar}')
@@ -119,6 +120,6 @@ def render(headers: list[str], rows: list[Row], width: Optional[int] = None, shr
     for number, row in enumerate(rows):
         if row.group_start and number:
             lines.append(border('├', '┼', '┤', '┄'))
-        lines += lines_of(row.cells, row.colors, marks=row.marks)
+        lines += lines_of(row.cells, row.colors, marks=row.marks, mark_colors=row.mark_colors)
     lines.append(border('└', '┴', '┘'))
     return lines

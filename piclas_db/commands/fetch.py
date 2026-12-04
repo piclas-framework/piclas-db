@@ -35,6 +35,9 @@ def run(args: argparse.Namespace) -> int:
         return 1
 
     url = mirror_url(args.mirror, store)
+    from piclas_db.resolve import REVIEW  # noqa: PLC0415
+
+    REVIEW.clear()  # the computed files of this command only
     try:
         if requirements:
             if url and not store.is_repository:
@@ -52,8 +55,11 @@ def run(args: argparse.Namespace) -> int:
     from piclas_db.common.style import command_line  # noqa: PLC0415
 
     for resolution in resolutions:
-        if resolution.entry:
-            print(f'  {resolution.origin.value:20s} {resolution.requirement}: {resolution.entry.relative}')
+        if resolution.entry and resolution.origin is Origin.LOCAL:
+            print(f'  {"already in the store":20s} {resolution.requirement}: {resolution.entry.relative} (not downloaded or computed again)')
+        elif resolution.entry:
+            label = 'computed (BOLSIG+)' if resolution.requirement.provider == 'bolsig' and resolution.origin is Origin.AUTOMATIC else resolution.origin.value
+            print(f'  {label:20s} {resolution.requirement}: {resolution.entry.relative}')
         else:
             print(f'  {resolution.origin.value:20s} {resolution.requirement}: not downloaded automatically')
             print(command_line(f'piclas-db guide {resolution.requirement}', 'how to download it by hand; then piclas-db import <file>', indent=6))
@@ -61,4 +67,7 @@ def run(args: argparse.Namespace) -> int:
         counts = Counter(resolution.origin for resolution in resolutions)
         print(f'{len(resolutions)} needed: ' + ', '.join(f'{counts[origin]} {origin.value}' for origin in Origin if counts[origin]))
     print(f'{len(store.entries())} file(s) in the store, {store_status(store)}')
+    from piclas_db.resolve import review_lines  # noqa: PLC0415
+
+    print('\n'.join(review_lines(store)))
     return 1 if any(resolution.origin is Origin.MANUAL for resolution in resolutions) else 0

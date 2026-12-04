@@ -409,3 +409,31 @@ def lxcat_pdf(path: pathlib.Path, download: Database | list[Database], database:
     if progress is not None:
         progress.clear()  # the bar ended at total/total (100 %); the result line follows
     return path, pages - 1, shown
+
+
+def bolsig_pdf(path: pathlib.Path, tables: dict[str, np.ndarray], title: str) -> pathlib.Path:
+    """The transport coefficients of a BOLSIG+ result over E/N, one panel per quantity (log-log; the ionization coefficient from its
+    first non-zero value), for a look before the result is committed"""
+    import matplotlib  # noqa: PLC0415
+
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt  # noqa: PLC0415
+
+    units = {'MOBILITY': 'μN (1/(m V s))', 'DIFFUSION': 'DN (1/(m s))', 'IONIZATION': 'α/N (m²)', 'ENERGY': 'mean energy (eV)'}
+    names = [name for name in ('MOBILITY', 'DIFFUSION', 'IONIZATION', 'ENERGY') if name in tables]
+    figure, axes = plt.subplots(2, 2, figsize=(11.0, 7.5), squeeze=False)
+    for axis, name in zip(axes.ravel(), names, strict=False):
+        data = tables[name]
+        shown = data[(data[:, 0] > 0) & (data[:, 1] > 0)]
+        axis.loglog(shown[:, 0], shown[:, 1], 'o-', markersize=3, linewidth=1.2)
+        axis.set_title(name, fontsize=10)
+        axis.set_xlabel('E/N (Td)')
+        axis.set_ylabel(units[name])
+        axis.grid(True, which='both', alpha=0.3)
+    for axis in axes.ravel()[len(names) :]:
+        axis.set_visible(False)
+    figure.suptitle(title, fontsize=11)
+    figure.tight_layout()
+    figure.savefig(path)
+    plt.close(figure)
+    return path

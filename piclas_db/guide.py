@@ -85,7 +85,139 @@ def similar(requirement: Requirement) -> list[str]:
     return notes
 
 
+def bolsig_file(dataset: str) -> str:
+    """'biagi-v7.1/ar' -> 'bolsig-biagi-v7.1-ar-<today>.txt'"""
+    databases, _, species = dataset.partition('/')
+    return f'bolsig-{databases.replace("+", "-")}-{species}-{datetime.date.today().isoformat()}.txt'
+
+
+def bolsig_settings(dataset: str) -> str:
+    """The settings of the old file for a BOLSIG+ run (presets of the guide), or what to choose without one"""
+    provider = guides()['bolsig']
+    preset = (provider.get('presets') or {}).get(dataset.lower())
+    common = provider.get('preset_common', '')
+    return f'{preset}, {common}' if preset else f'no set of SpeciesDatabase.h5 uses {dataset}: choose Tgas and the E/N range you need ({common})'
+
+
+def bolsig_sets(store: Optional[Any]) -> list[tuple[str, str, str, bool]]:
+    """Electron cross-section sets as (dataset for bolsig, database, target, cross-sections in the store): those of the store, one
+    per database of an LXCat download ('biagi-v7.1+phelps/ar' -> biagi-v7.1/ar, phelps/ar), then the suggestions of the guide that
+    are not in the store (common LXCat sets, to download first); the presets of the guide first"""
+    found: dict[str, tuple[str, str, str, bool]] = {}
+    try:
+        from piclas_db.store import Store  # noqa: PLC0415
+
+        entries = (store or Store(None)).entries()
+    except Exception:  # noqa: BLE001  (no store yet)
+        entries = []
+    for entry in entries:
+        if entry.meta.get('provider') != 'lxcat' or entry.meta.get('kind') != 'cross-sections':
+            continue
+        databases, _, target = str(entry.meta.get('dataset', '')).partition('/')
+        names = {str(item.get('name', '')).split(' ')[0].lower(): str(item.get('name', '')).split(' ')[0] for item in entry.meta.get('databases') or []}
+        for database in databases.split('+'):
+            if target and '^' not in target:
+                found[f'{database}/{target}'] = (f'{database}/{target}', names.get(database, database), formula(target), True)
+    provider = guides()['bolsig']
+    for dataset in provider.get('suggestions') or []:
+        database, _, target = str(dataset).partition('/')
+        found.setdefault(str(dataset), (str(dataset), database[0].upper() + database[1:], formula(target), False))
+    presets = [name for name in (provider.get('presets') or {}) if name in found]
+    stored = sorted(name for name in found if name not in presets and found[name][3])
+    suggested = sorted(name for name in found if name not in presets and not found[name][3])
+    return [found[name] for name in [*presets, *stored, *suggested]]
+
+
+def bolsig_install(ask: Callable[[str], str], folders: Optional[list[Any]] = None) -> Optional[Any]:
+    """Install BOLSIG+ from its Linux ZIP: found in ~/Downloads, ~/Desktop or the current directory, or after the user downloaded it
+    (piclas-db waits); None: not now"""
+    from piclas_db.common.style import styled  # noqa: PLC0415
+    from piclas_db.sources import bolsig  # noqa: PLC0415
+
+    folders = folders or bolsig.zip_folders()
+    archive = bolsig.find_zip(folders)
+    if archive is None:
+        print(styled('BOLSIG+ is not installed. Download it yourself (BOLSIG+ may not be redistributed):', 'heading'))
+        print(f'  1. open {bolsig.URL}, page "Download", and save the Linux version (bolsigplus<date>-linux.zip) into one of: {", ".join(str(folder) for folder in folders)}')
+        print('  2. press Enter here: piclas-db installs the program bolsigminus from the ZIP and runs it for the sets you select')
+        while archive is None:
+            if ask('Downloaded? [Enter: look again, q: without BOLSIG+] ').strip().lower() in ('q', 'n', 'no', 'quit'):
+                return None
+            archive = bolsig.find_zip(folders)
+            if archive is None:
+                print(f'  no {bolsig.ZIP_PATTERN} in {", ".join(str(folder) for folder in folders)} yet')
+    try:
+        program = bolsig.install(archive)
+    except bolsig.BolsigError as e:
+        print(styled(f'BOLSIG+ not installed: {e}', 'error'))
+        return None
+    print(styled(f'BOLSIG+ {bolsig.version()} installed from {archive.name}: {program}', 'ok'))
+    return program
+
+
+def bolsig_menu(ask: Callable[[str], str], read: Callable[[], str], store: Optional[Any]) -> None:
+    """The cross-section sets to run BOLSIG+ on: a selection list (the old file's sets without a result preselected; sets whose
+    cross-sections are not in the store: the download first); sets with a result in the store are skipped (said so); the others are
+    run (BOLSIG+ installed) or get the guide"""
+    from piclas_db.common.style import command_line, styled  # noqa: PLC0415
+    from piclas_db.sources import bolsig  # noqa: PLC0415
+
+    program = bolsig.installed() or bolsig_install(ask)
+    sets = bolsig_sets(store)
+    results = in_store(store, 'bolsig')
+    presets = guides()['bolsig'].get('presets') or {}
+    items: list[tuple[str, tuple[str, ...], bool]] = [
+        (
+            dataset,
+            (database, target, str(presets.get(dataset, '')), 'in the store' if available else 'to download', 'in the store' if dataset in results else ''),
+            dataset in presets and dataset not in results and available,
+        )
+        for dataset, database, target, available in sets
+    ]
+    print(
+        styled(
+            f'Select the cross-section sets to run BOLSIG+ on ({sum(item[3] for item in sets)} in the store, {sum(not item[3] for item in sets)} more to download; the sets of SpeciesDatabase.h5 without a result are selected):',
+            'heading',
+        )
+    )
+    print(styled('  cross-sections: "in the store" = the LXCat download is in the store; "to download" = not yet (piclas-db guide lxcat/<database>/<target>).', 'quiet'))
+    print(styled('  BOLSIG+ result: "in the store" = BOLSIG+ was run for this set before; its result (bolsig/<database>/<target>) is in the store,', 'quiet'))
+    print(styled('  rebuild uses it, and it is not run again (empty: no result yet).', 'quiet'))
+    chosen = select_many(items, read, ask=ask, question='database/target', header=('database', 'target', 'settings of SpeciesDatabase.h5', 'cross-sections', 'BOLSIG+ result'))
+    if not chosen:
+        print('Nothing selected.')
+        return
+    print()
+    available = {dataset for dataset, _, _, present in sets if present}
+    done = [dataset for dataset in chosen if dataset in results]
+    missing = [dataset for dataset in chosen if dataset not in available and dataset not in results]
+    to_run = [dataset for dataset in chosen if dataset not in done and dataset not in missing]
+    for dataset in done:
+        print(styled(f'  skipped: bolsig/{dataset}: a result is already in the store (not run again)', 'quiet'))
+    for dataset in missing:
+        print(styled(f'  skipped: bolsig/{dataset}: its cross-sections are not in the store; download them first:', 'check'))
+        print(command_line(f'piclas-db guide lxcat/{dataset}', 'what to select in LXCat; then piclas-db import --source-dir <folder>', indent=4))
+    if not to_run:
+        return
+    requirements = [f'bolsig/{dataset}' for dataset in to_run]
+    if program is not None:
+        print(command_line('piclas-db fetch --need ' + ' '.join(requirements), 'runs BOLSIG+ on the stored cross-sections, adds the results (not committed)', indent=0))
+        if ask(f'Run BOLSIG+ now for {len(to_run)} set(s)? [Y/n] ').strip().lower() in ('', 'y', 'yes', 'j', 'ja'):
+            from piclas_db.piclas_db import main  # noqa: PLC0415
+
+            main(['fetch', '--need', *requirements])
+        return
+    print('\n'.join(guide(Requirement(provider='bolsig', dataset=to_run[0]))))
+    if len(to_run) > 1:
+        print(styled('The same for the other sets:', 'heading'))
+        for dataset in to_run[1:]:
+            print(f'  {styled(dataset, "value")}: {bolsig_settings(dataset)}')
+
+
 def placeholders(requirement: Requirement) -> dict[str, str]:
+    if requirement.provider == 'bolsig':  # a BOLSIG+ run on an LXCat cross-section set: the same databases/target
+        values = placeholders(Requirement(provider='lxcat', dataset=requirement.dataset))
+        return values | {'file': bolsig_file(requirement.dataset), 'lxcat': requirement.dataset, 'settings': bolsig_settings(requirement.dataset)}
     if requirement.provider == 'lxcat':
         databases, _, species = requirement.dataset.partition('/')
         names = [name[0].upper() + name[1:] for name in databases.split('+')]  # 'biagi-v7.1' -> 'Biagi-v7.1'
@@ -214,7 +346,10 @@ def menu(ask: Callable[[str], str] = input, read: Callable[[], str] = read_key, 
 
     providers = guides()
     print(styled('Which source? (arrows or j/k, Enter, q to quit)', 'heading'))
-    rows = [(str(name), str(provider['name']), str(provider.get('url') or '–'), 'automatic' if provider.get('automatic') else 'by hand', str(provider.get('description', ''))) for name, provider in providers.items()]
+    rows = [
+        (str(name), str(provider['name']), str(provider.get('url') or '–'), 'automatic' if provider.get('automatic') else 'semi-automatic' if provider.get('menu') else 'by hand', str(provider.get('description', '')))
+        for name, provider in providers.items()
+    ]
     key = choose(rows, read, header=('name', 'url', 'download', 'description'), quiet_column=(3, 'by hand'))
     if key is None:
         return None
@@ -222,6 +357,9 @@ def menu(ask: Callable[[str], str] = input, read: Callable[[], str] = read_key, 
     print('\n'.join([styled(title(provider), 'heading'), *capabilities(provider)]))
     if provider.get('automatic'):
         return automatic(key, provider, ask, read, store)
+    if provider.get('menu') and key == 'bolsig':
+        bolsig_menu(ask, read, store)
+        return None
     print(command_line(f'piclas-db guide {key}/<dataset>', 'next time: this guide directly', indent=0))
     dataset = provider.get('dataset') or {}
     answer = ask(f'{dataset.get("ask", "dataset")} [{dataset.get("example", "")}]: ').strip() or str(dataset.get('example', ''))

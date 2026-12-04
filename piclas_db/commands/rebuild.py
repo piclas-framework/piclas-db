@@ -124,13 +124,15 @@ def copy_not_rebuilt(old: Database, new: Database, regrouped: Optional[list[str]
     for name in missing_reactions:
         new.reactions[name] = copy.deepcopy(old.reactions[name])
     new.surface.update(copy.deepcopy(old.surface))
-    new.diffusion = copy.deepcopy(old.diffusion)
+    built_sets = {(diffusion.pair, diffusion.database) for diffusion in new.diffusion}  # rebuilt from BOLSIG+ results
+    new.diffusion += [copy.deepcopy(diffusion) for diffusion in old.diffusion if (diffusion.pair, diffusion.database) not in built_sets]
     for key, value in old.attributes.items():
         new.attributes.setdefault(key, copy.deepcopy(value))
     if missing_reactions:
         copied.append(f'{len(missing_reactions)} reaction(s)')
-    if old.diffusion or old.surface:
-        copied.append('diffusion and surface data')
+    copied += [f'/Diffusion-Coefficients/{diffusion.pair}/{diffusion.database}' for diffusion in old.diffusion if (diffusion.pair, diffusion.database) not in built_sets]
+    if old.surface:
+        copied.append('surface data')
     return copied
 
 
@@ -220,6 +222,44 @@ def levels_table(levels: list[Difference], width: int, sources: Callable[[str, s
     return out
 
 
+def curves_table(curves: list[Difference], width: int, sources: Callable[[str, str], tuple[str, str]]) -> list[str]:
+    """Diffusion datasets that differ, one row per dataset: the set, the dataset, the points, the median and largest relative
+    deviation and the E/N of the largest, the source of the rebuilt set"""
+    color = use_color()
+    rows, previous = [], None
+    for difference in sorted(curves, key=lambda item: item.path):
+        numbers = difference.curve
+        assert numbers is not None
+        parts = difference.path.strip('/').split('/')
+        name = '/'.join(parts[1:3])
+        points = f'{numbers.points_a}' if numbers.same_grid else f'{numbers.points_a} / {numbers.points_b}'
+        cells = [
+            name if name != previous else '',
+            parts[-1],
+            points,
+            f'{100 * numbers.median:.2f} %',
+            f'{100 * numbers.largest:+.2f} %',
+            f'{numbers.at:.4g}',
+            str(numbers.tail or ''),
+            sources('/'.join(difference.path.split('/')[:4]), '')[1] if name != previous else '',
+        ]
+        rows.append(Row(cells, colors=['bold', None, None if numbers.same_grid else 'yellow', relative_role(numbers.median), relative_role(numbers.largest), 'dim', 'dim', 'cyan']))
+        previous = name
+    out = render(['Set', 'Dataset', 'Points', 'Median', 'Largest', 'at E/N\n(Td)', 'Tail', 'Source of the\nrebuilt set'], rows, width=width, shrinkable=[7], align_right=(2, 3, 4, 5, 6), color=color)
+    out += rebuild_report.legend(
+        [
+            ('Median, Largest', None, 'relative deviation (rebuilt − old) / |old| over the E/N points;'),
+            ('Tail', 'dim', 'values below 1e-6 of the largest (onset of the ionization coefficient), not compared;'),
+            ('< 0.1 %', 'dim', 'rounding of the old values,'),
+            ('< 1 %', 'yellow', 'small,'),
+            ('≥ 1 %', 'red', 'large;'),
+            ('a / b', 'yellow', 'other E/N grid: rebuilt values interpolated (log-log) onto the old grid'),
+        ],
+        width,
+    )
+    return out
+
+
 def differences_table(differences: list[Difference], width: int, items: Optional[list[rebuild_report.Item]] = None, old: Optional[Database] = None) -> list[str]:
     """The differences in two tables: changes of datasets (only in A or B, numerically different, renamed, ...) with their message,
     then the attribute differences with the old value, the rebuilt value and the relative difference in aligned columns"""
@@ -229,13 +269,14 @@ def differences_table(differences: list[Difference], width: int, items: Optional
     order = list(CHANGE_COLORS)
     attribute = [item for item in differences if item.change.value == 'attributes differ' and (item.value_a or item.value_b)]
     levels = [item for item in differences if item.levels is not None]
+    curves = [item for item in differences if item.curve is not None]
     attribute = [item for item in attribute if item not in levels]
     by_key = {(item.group, item.owner, item.name): item for item in items or []}
 
     def sources(path: str, name: str) -> tuple[str, str]:
         return rebuild_report.sources_of(path, name, by_key, old) if old is not None else ('', '')
 
-    other = [item for item in differences if item not in attribute and item not in levels]
+    other = [item for item in differences if item not in attribute and item not in levels and item not in curves]
     out: list[str] = []
     if other:
         rows, previous = [], None
@@ -267,6 +308,8 @@ def differences_table(differences: list[Difference], width: int, items: Optional
         )
     if levels:
         out += ['', styled(f'  {len(levels)} species with other electronic levels', 'heading'), *levels_table(levels, width, sources)]
+    if curves:
+        out += ['', styled(f'  {len(curves)} diffusion datasets that differ', 'heading'), *curves_table(curves, width, sources)]
     if attribute:
         rows, previous_path = [], None
         for difference in sorted(attribute, key=lambda item: (item.path, item.item)):
@@ -445,6 +488,9 @@ def run(args: argparse.Namespace) -> int:
             recipe_text = yaml.safe_dump(recipe_yaml(derivation.recipe, derivation.unresolved, tuple(alternatives)), sort_keys=False, allow_unicode=True, width=1000)
             origin = f'Recipe derived from {args.source}'
         recipe_file.write_text(recipe_text)
+        from piclas_db.resolve import REVIEW  # noqa: PLC0415
+
+        REVIEW.clear()  # the computed files of this rebuild only
         resolutions = resolve(store, derivation.recipe.requirements, update=not args.offline)
     except (DatabaseReadError, GitError, OSError, RecipeError) as e:
         print(f'ERROR: {e}')
@@ -454,6 +500,11 @@ def run(args: argparse.Namespace) -> int:
     print(rule(f'rebuild {args.source} -> {output}', width, heavy=True))
     print(styled(f'{origin}: {recipe_file}', 'quiet'))
     print(original_files(resolutions))
+    from piclas_db.resolve import review_lines  # noqa: PLC0415
+
+    review = review_lines(store)  # BOLSIG+ results computed for this rebuild: to look at and commit
+    if review:
+        print('\n'.join(review))
     missing = [resolution.requirement for resolution in resolutions if resolution.origin is Origin.MANUAL]
     if missing:
         print('\nOriginal files missing. Download them, import them and run rebuild again:\n')
@@ -495,6 +546,7 @@ def run(args: argparse.Namespace) -> int:
     ]
     notes += [('regrouped', f'{line} (not copied)', 'check') for line in regrouped]
     notes += [('note', line, 'quiet') for line in report.notes]
+    notes += [('diffusion', line, 'check') for line in derivation.unresolved if line.startswith('/Diffusion-Coefficients/')]  # copied: the guide
     print('\n'.join(rebuild_report.notes_section(notes, width)))
 
     comparison = compare(old, read_database(output))

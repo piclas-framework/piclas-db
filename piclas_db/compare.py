@@ -73,6 +73,20 @@ class LevelDifference:
 
 
 @dataclass(frozen=True)
+class CurveDifference:
+    """Numbers of a comparison of two tables x -> y (diffusion data), for tables"""
+
+    points_a: int
+    points_b: int
+    compared: int
+    same_grid: bool
+    median: float  # relative deviation (B - A) / |A|, median of the absolute values
+    largest: float  # the largest, with its sign
+    at: float  # x of the largest (E/N in Td)
+    tail: int = 0  # non-zero values below TAIL of the largest, left out (the onset of the ionization coefficient)
+
+
+@dataclass(frozen=True)
 class Difference:
     change: Change
     path: str  # path in the current layout
@@ -84,6 +98,7 @@ class Difference:
     value_b: str = ''
     relative: Optional[float] = None  # (B - A) / |A| of numeric scalars
     levels: Optional[LevelDifference] = None  # electronic levels: the numbers behind the message
+    curve: Optional[CurveDifference] = None  # diffusion data: the numbers behind the message
 
     def as_dict(self) -> dict[str, object]:
         data: dict[str, object] = {'change': self.change.value, 'path': self.path, 'message': self.message, 'different_source': self.different_source}
@@ -91,6 +106,8 @@ class Difference:
             data.update({'item': self.item, 'a': self.value_a, 'b': self.value_b, 'relative': self.relative})
         if self.levels is not None:
             data['levels'] = dataclasses.asdict(self.levels)
+        if self.curve is not None:
+            data['curve'] = dataclasses.asdict(self.curve)
         return data
 
 
@@ -463,6 +480,39 @@ def compare_tables(path: str, a: Optional[np.ndarray], b: Optional[np.ndarray], 
     return []
 
 
+TAIL = 1.0e-6  # diffusion data: values below this fraction of the largest are not compared (see compare_transport)
+
+
+def compare_transport(path: str, a: np.ndarray, b: np.ndarray, rtol: float) -> list[Difference]:
+    """Two tables x -> y (diffusion data: E/N in Td -> coefficient): on the same grid value by value, else B interpolated (log-log)
+    onto A's x inside the common range; the median and largest relative deviation (values below 1e-12 of the largest left out:
+    the ionization coefficient below its threshold), and values below TAIL of the largest counted as the tail but not compared: the
+    onset of the ionization coefficient spans many orders of magnitude, where the solver's truncation of the distribution changes
+    the values by factors without practical weight; empty if all within rtol"""
+    same = a.shape == b.shape and np.allclose(a[:, 0], b[:, 0], rtol=1.0e-4, atol=0.0)
+    if same:
+        x, y_a, y_b = a[:, 0], a[:, 1], b[:, 1]
+    else:
+        inside = (a[:, 0] >= b[:, 0].min()) & (a[:, 0] <= b[:, 0].max()) & (a[:, 0] > 0)
+        x, y_a = a[inside, 0], a[inside, 1]
+        positive = (b[:, 0] > 0) & (b[:, 1] > 0)
+        y_b = np.exp(np.interp(np.log(x), np.log(b[positive, 0]), np.log(b[positive, 1]))) if positive.sum() >= 2 and x.size else np.full_like(x, np.nan)
+    scale = max(float(np.nanmax(np.abs(y_a))) if y_a.size else 0.0, 1.0e-300)
+    nonzero = (np.abs(y_a) > 1.0e-300) & np.isfinite(y_b)
+    used = nonzero & (np.abs(y_a) > TAIL * scale)
+    tail = int((nonzero & ~used).sum())
+    if not used.any():
+        return [Difference(Change.STRUCTURE, path, f'no common values (A: {len(a)} points, B: {len(b)} points)')]
+    deviation = (y_b[used] - y_a[used]) / np.abs(y_a[used])
+    worst = int(np.argmax(np.abs(deviation)))
+    if abs(deviation[worst]) <= rtol and same:
+        return []
+    grid = f'same E/N grid ({len(a)} points)' if same else f'other grid (A {len(a)}, B {len(b)} points; B interpolated onto A, {int(used.sum())} compared)'
+    message = f'{grid}; median deviation {np.median(np.abs(deviation)):.1e}, largest {deviation[worst]:+.1e} at {x[used][worst]:.4g}' + (f'; {tail} value(s) below {TAIL:g} of the largest not compared' if tail else '')
+    numbers = CurveDifference(len(a), len(b), int(used.sum()), same, float(np.median(np.abs(deviation))), float(deviation[worst]), float(x[used][worst]), tail)
+    return [Difference(Change.NUMERIC, path, message, item=path.rsplit('/', 1)[-1], relative=float(deviation[worst]), curve=numbers)]
+
+
 def compare_other(a: Database, b: Database, rtol: float, comparison: Comparison) -> None:
     sets_a = {(item.pair, item.database, name): data for item in a.diffusion for name, data in item.datasets.items()}
     sets_b = {(item.pair, item.database, name): data for item in b.diffusion for name, data in item.datasets.items()}
@@ -477,7 +527,8 @@ def compare_other(a: Database, b: Database, rtol: float, comparison: Comparison)
         elif table_a is None:
             comparison.differences.append(Difference(Change.ONLY_IN_B, path, 'only in B'))
         else:
-            differences = compare_tables(path, table_a, table_b, rtol)
+            curve = path.startswith('/Diffusion-Coefficients/') and table_a.ndim == 2 and table_b.ndim == 2 and table_a.shape[1] == table_b.shape[1] == 2
+            differences = compare_transport(path, table_a.astype(float), table_b.astype(float), rtol) if curve else compare_tables(path, table_a, table_b, rtol)
             comparison.differences.extend(differences)
             comparison.identical += not differences
 

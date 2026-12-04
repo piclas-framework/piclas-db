@@ -119,6 +119,16 @@ class LevelSelection:
 
 
 @dataclass
+class DiffusionSelection:
+    """A /Diffusion-Coefficients set from a BOLSIG+ result in the store (bolsig/<database>/<target>)"""
+
+    source: Requirement
+    pair: str  # e.g. Ar-electron
+    database: str  # group name, e.g. Biagi-v7.1
+    datasets: list[str] = field(default_factory=list)  # MOBILITY, DIFFUSION, IONIZATION, ENERGY; empty: the first three
+
+
+@dataclass
 class SpeciesParameterSelection:
     """Species attributes from a species parameter table of a paper (species_tables.py)"""
 
@@ -134,6 +144,7 @@ class Recipe:
     levels: list[LevelSelection] = field(default_factory=list)
     literature: list[LiteratureSelection] = field(default_factory=list)
     species_parameters: list[SpeciesParameterSelection] = field(default_factory=list)
+    diffusion: list[DiffusionSelection] = field(default_factory=list)
     own_data: list[Requirement] = field(default_factory=list)  # own/<name>: PICLas parameters of species, from the store
     species: dict[str, dict[str, object]] = field(default_factory=dict)  # own data: species attributes
     reactions: dict[str, dict[str, object]] = field(default_factory=dict)  # own data: reaction attributes
@@ -147,7 +158,7 @@ class Recipe:
     def requirements(self) -> list[Requirement]:
         """Original files of the recipe ('source: lxcat' selections are found per process, not as one file)"""
         unique: dict[str, Requirement] = {}
-        for selection in [*self.cross_sections, *self.levels, *self.literature, *self.species_parameters]:
+        for selection in [*self.cross_sections, *self.levels, *self.literature, *self.species_parameters, *self.diffusion]:
             if selection.source.dataset != ALL_DOWNLOADS:
                 unique.setdefault(str(selection.source), selection.source)
         for literature in self.literature:
@@ -189,7 +200,7 @@ def parse_recipe(text: str, path: str) -> Recipe:
         raise RecipeError(f'cannot read recipe {path}: {e}') from e
     if not isinstance(data, dict):
         raise RecipeError(f'{path}: a recipe is a mapping with cross_sections, levels, species and reactions')
-    unknown = set(data) - {'cross_sections', 'levels', 'literature', 'species_parameters', 'species', 'reactions', 'chemistry_models', 'own_data', 'masses', 'charges', 'structure', 'description', 'notes'}
+    unknown = set(data) - {'cross_sections', 'levels', 'literature', 'species_parameters', 'diffusion', 'species', 'reactions', 'chemistry_models', 'own_data', 'masses', 'charges', 'structure', 'description', 'notes'}
     if unknown:
         raise RecipeError(f'{path}: unknown sections {", ".join(sorted(unknown))}')
 
@@ -230,6 +241,14 @@ def parse_recipe(text: str, path: str) -> Recipe:
         if problems:
             raise RecipeError('; '.join(problems))
         recipe.levels.append(LevelSelection(source=requirement(entry, context), species=str(entry['species']), estimated=bool(entry.get('estimated', True))))
+    for number, entry in enumerate(data.get('diffusion') or [], start=1):
+        context = f'diffusion #{number}'
+        if not isinstance(entry, dict) or not entry.get('pair') or not entry.get('database'):
+            raise RecipeError(f'{context}: "source: bolsig/<database>/<target>", "pair" (e.g. Ar-electron) and "database" (e.g. Biagi-v7.1) required')
+        selection = DiffusionSelection(source=requirement(entry, context), pair=str(entry['pair']), database=str(entry['database']), datasets=[str(name) for name in entry.get('datasets') or []])
+        if selection.source.provider != 'bolsig':
+            raise RecipeError(f'{context}: source must be bolsig/<database>/<target> (a BOLSIG+ result in the store)')
+        recipe.diffusion.append(selection)
     for number, entry in enumerate(data.get('literature') or [], start=1):
         context = f'literature #{number}'
         if not isinstance(entry, dict) or not entry.get('pair') or entry.get('kind') not in KINDS:

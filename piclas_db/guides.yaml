@@ -32,6 +32,53 @@ lxcat:
       c) Open the data in the browser, select all (Ctrl+A), copy, and save it as {file} (XML: the same name with .xml).\n
       For b) and c) the name carries database, projectile, target and the date of the download: import takes the retrieval date
       from it if the file has none (\"Generated on\")."
+bolsig:
+  name: BOLSIG+
+  url: https://www.bolsig.laplace.univ-tlse.fr
+  description: electron transport coefficients computed from a cross-section set (Hagelaar and Pitchford 2005)
+  dataset: {ask: 'database/target of the cross-section set, as for lxcat', example: biagi-v7.1/ar}
+  menu: true  # piclas-db guide: a selection list of the electron cross-section sets in the store
+  presets:  # settings of SpeciesDatabase.h5 (attribute '* Parameters' of /Diffusion-Coefficients/<pair>/<database>), to reproduce it
+    biagi-v7.1/ar: Tgas 300 K, E/N 0.1-1000 Td, 13 points
+    phelps/h2: Tgas 293 K, E/N 0.1-1000 Td, 100 points
+    phelps/he: Tgas 300 K, E/N 0.001-1000 Td, 100 points
+    phelps/n2: Tgas 300 K, E/N 0.001-1000 Td, 100 points
+  preset_common: non-Maxwellian EEDF, exponential point distribution (as in SpeciesDatabase.h5)
+  suggestions:  # common LXCat electron sets offered in the list besides those of the store (to download first; whether LXCat has
+    # the set shows when you select it there)
+    - biagi-v7.1/he
+    - biagi-v7.1/ne
+    - biagi-v7.1/kr
+    - biagi-v7.1/xe
+    - biagi-v7.1/n2
+    - biagi-v7.1/o2
+    - biagi-v7.1/co2
+    - biagi-v7.1/ch4
+    - phelps/o2
+    - phelps/co
+    - phelps/ne
+    - hayashi/ar
+    - hayashi/kr
+    - hayashi/ch4
+  imports:
+    - 'semi-automatic: you download the Linux ZIP once, piclas-db installs bolsigminus from it, runs it on the stored cross-sections
+      (piclas-db guide, or piclas-db fetch --need bolsig/<database>/<target>) and builds the results into /Diffusion-Coefficients'
+  not_yet:
+    - results of the online calculations at LXCat or of the Windows program (import of their output files)
+  terms: >
+    BOLSIG+ is free software of G. J. M. Hagelaar (LAPLACE, Toulouse); cite Hagelaar and Pitchford, Plasma Sources Sci. Technol.
+    14, 722 (2005), doi:10.1088/0963-0252/14/4/011, and the cross-section database the run used.
+  steps:
+    - "The transport data of SpeciesDatabase.h5 (/Diffusion-Coefficients) are BOLSIG+ results, not measurements: computed from a
+      cross-section set. Use the set that is in the store (if it is not there yet: piclas-db guide lxcat/{lxcat})."
+    - "Settings: {settings}"
+    - "Download BOLSIG+ once (Linux version, bolsigplus<date>-linux.zip) from https://www.bolsig.laplace.univ-tlse.fr into
+      ~/Downloads, ~/Desktop or the current directory. piclas-db guide (menu BOLSIG+) installs the program bolsigminus from it into piclas-db's data directory (not
+      into the store: BOLSIG+ may not be redistributed)."
+    - "Run it: piclas-db fetch --need bolsig/{lxcat}, or in the menu. piclas-db writes the input from the stored cross-sections
+      (only {databases}, only e + {species}, the complete set), runs BOLSIG+ with the settings above and stores the result (with
+      the script and the source download in its meta data); rebuild then builds /Diffusion-Coefficients from it."
+    - "piclas-db push: the result into the private repository."
 nist-asd:
   name: NIST ASD
   url: https://physics.nist.gov/asd

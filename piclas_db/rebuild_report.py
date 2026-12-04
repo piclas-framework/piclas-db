@@ -163,6 +163,10 @@ def classify(database: Database, built: set[Key], recipe: Recipe) -> list[Item]:
         elif group == 'Reactions':
             origin, source = reaction_source(name, recipe)
             items.append(Item(group, owner, name, origin, source))
+        elif group == 'Diffusion':
+            diffusion = next(item for item in database.diffusion if (item.pair, item.database) == (owner, name))
+            version = re.match(r'(BOLSIG\+ \S+)', diffusion.provenance.reference or '')
+            items.append(Item(group, owner, name, 'store', f'{version.group(1) if version else "BOLSIG+"} ({name})'))
         else:
             items.append(Item(group, owner, name, 'store', 'store'))
     return items
@@ -238,10 +242,16 @@ def overview(items: list[Item], width: Optional[int] = None) -> list[str]:
     lines = render(headers, rows, width=width, align_right=(1, 2, 3, 4, 6, 7), color=color, shrinkable=[])
     painted = iter(bars)
     key = legend(
-        [('█', 'green', 'from an original file in the store'), ('█', 'cyan', 'derived by piclas-db (formula, composition, ATcT D0, QK)'), ('▒', 'yellow', 'copied from the old file (no source in the store)')], width
+        [('█', 'green', 'from an original file in the store'), ('█', 'cyan', 'derived by piclas-db (formula, name, composition, ATcT D0, QK)'), ('▒', 'yellow', 'copied from the old file (no source in the store)')], width
     )
     key += legend([('Items', 'bold', 'species attributes and level datasets, cross-sections, reactions, diffusion sets, surface entries'), ('Rebuilt', 'green', '= (from the store + derived) / items')], width)
     return [*(line.replace(PLACEHOLDER, next(painted)) if PLACEHOLDER in line else line for line in lines), *key]
+
+
+def names_pattern(items: list[Item]) -> str:
+    """A pattern of the attribute names of the items (whole words), for coloring them inside a cell; matches nothing without items"""
+    names = sorted({item.name for item in items}, key=len, reverse=True)
+    return r'(?<![\w-])(?:' + '|'.join(re.escape(name) for name in names) + r')(?![\w-])' if names else r'(?!)'
 
 
 def joined_sources(items: list[Item]) -> str:
@@ -272,14 +282,29 @@ def details(items: list[Item], width: Optional[int] = None) -> list[str]:
             parts = {origin: [item for item in own if item.origin == origin] for origin in ORIGINS}
             copied = ', '.join(item.name for item in parts['copied'])
             rows.append(
-                Row([name, joined_sources(parts['store']), joined_sources(parts['derived']), copied, percent(len(parts['store']) + len(parts['derived']), len(own))], colors=['bold', 'green', 'cyan', 'yellow', None])
+                Row(
+                    [name, joined_sources(parts['store']), joined_sources(parts['derived']), copied, percent(len(parts['store']) + len(parts['derived']), len(own))],
+                    colors=['bold', 'dim', 'dim', 'yellow', None],  # the sources grey, the attributes in the color of their origin
+                    marks={1: names_pattern(parts['store']), 2: names_pattern(parts['derived'])},
+                    mark_colors={1: 'green', 2: 'cyan'},
+                )
             )
         out += [
             '',
             rule('/Species', width, heavy=True),
             *render(['Species', 'From the store\n(source: attributes)', 'Derived', 'Copied from the old file', 'Rebuilt'], rows, width=width, shrinkable=[1, 2, 3], align_right=(4,), color=color),
             *legend([*ORIGIN_LEGEND, ('Rebuilt', None, "share of the species' attributes and levels not copied")], width),
-            *legend([('source:', 'green', 'ATcT = Active Thermochemical Tables, NIST ASD = Atomic Spectra Database, Bird 1994 A1 = book/paper and table, Huber 1979 = Huber & Herzberg')], width),
+            *legend(
+                [
+                    ('source:', 'dim', 'grey, its attributes in the color of their origin;'),
+                    ('ATcT', None, 'Active Thermochemical Tables,'),
+                    ('NIST ASD', None, 'Atomic Spectra Database,'),
+                    ('Bird 1994 A1', None, 'book or paper and its table,'),
+                    ('Huber 1979', None, 'Huber & Herzberg,'),
+                    ('name, formula', None, 'from the species name'),
+                ],
+                width,
+            ),
         ]
     pairs = sorted({item.owner for item in items if item.group == 'Cross-Sections'})
     if pairs:
@@ -296,6 +321,17 @@ def details(items: list[Item], width: Optional[int] = None) -> list[str]:
             *render(['Collision pair', 'Datasets', 'From the store', 'Copied from the old file', 'Rebuilt'], rows, width=width, shrinkable=[2, 3], align_right=(1, 4), color=color),
             *legend([ORIGIN_LEGEND[0], ORIGIN_LEGEND[2], ('×n', None, 'n datasets from this source'), ('Rebuilt', None, "share of the pair's datasets not copied")], width),
         ]
+    diffusion = [item for item in items if item.group == 'Diffusion']
+    if diffusion:
+        rows = [
+            Row(
+                [f'{item.owner}/{item.name}', item.source or '', 'rebuilt' if item.origin != 'copied' else 'copied'],
+                colors=['bold', 'green' if item.origin != 'copied' else None, 'green' if item.origin != 'copied' else 'yellow'],
+            )
+            for item in diffusion
+        ]
+        out += ['', rule('/Diffusion-Coefficients', width, heavy=True), *render(['Set', 'Source', ''], rows, width=width, shrinkable=[1], color=color)]
+        out += legend([('BOLSIG+', 'green', 'computed by piclas-db with BOLSIG+ from the stored cross-sections (result in the store)'), ('copied', 'yellow', 'no BOLSIG+ result: piclas-db guide, BOLSIG+')], width)
     reactions = [item for item in items if item.group == 'Reactions']
     if reactions:
         rows = []
@@ -332,6 +368,7 @@ def notes_section(lines: list[tuple[str, str, str]], width: Optional[int] = None
             ('identified', None, 'old dataset matched by threshold (LXCat changed its text)'),
             ('regrouped', None, 'rebuilt under another name, the old one not copied'),
             ('dissociation', None, 'Ediss_eV from the ATcT channels'),
+            ('diffusion', None, 'transport data computed with BOLSIG+: the guide to rebuild them'),
         ],
         width,
     )
@@ -349,6 +386,8 @@ def item_key(path: str, attribute: str = '') -> Optional[Key]:
         return 'Species', parts[1], parts[2] if len(parts) > 2 else attribute
     if parts[0] == 'Reactions' and len(parts) >= 2:
         return 'Reactions', parts[1], parts[1]
+    if parts[0] == 'Diffusion-Coefficients' and len(parts) >= 3:
+        return 'Diffusion', parts[1], parts[2]
     if parts[0] == 'Cross-Sections' and len(parts) >= 3:
         return 'Cross-Sections', parts[1], '/'.join(parts[2:])
     return None

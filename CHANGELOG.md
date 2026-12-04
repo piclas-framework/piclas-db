@@ -3,6 +3,82 @@
 piclas-db starts with version 0.1.0. The minor version (0.x.0) is incremented with each development step until the tool is
 feature complete, which will be released as version 1.0.0. The version is defined in `pyproject.toml` only.
 
+## 0.107.1
+
+* tests: independent of a BOLSIG+ installed on the computer running them (tests/conftest.py: an empty data directory per test and
+  no bolsigminus on the PATH; the BOLSIG+ tests install their own). With BOLSIG+ installed, test_guide_bolsig_menu went to "Run
+  now?" instead of the guide and failed
+
+## 0.107.0
+
+* BOLSIG+ results are reviewed before they are committed: a run adds the result to the store without a commit and draws the four
+  quantities over E/N into `bolsig-<database>-<target>.check.pdf` (current directory); `fetch` (and `rebuild`, when it ran BOLSIG+)
+  ends with "Review before committing": the pictures, the files added, and the commands (`xdg-open …`, `piclas-db store --commit`,
+  `piclas-db push`). `Store.add(commit=False)`
+* the same result twice (BOLSIG+ is deterministic) is not stored again, and says so; `fetch` says "already in the store (not
+  downloaded or computed again)" for what is there, and "computed (BOLSIG+)" for a run
+* `piclas-db guide` → BOLSIG+: the list offers, besides the sets of the store, common LXCat sets to download (suggestions in
+  guides.yaml: Biagi-v7.1 He, Ne, Kr, Xe, N2, O2, CO2, CH4; Phelps O2, CO, Ne; Hayashi Ar, Kr, CH4), columns "cross-sections" and
+  "BOLSIG+ result" with an explanation above the list; selected sets with a result are skipped (said so), sets whose cross-sections
+  are not in the store get the LXCat guide command
+
+## 0.106.1
+
+* diffusion comparison: values below 1e-6 of the largest are counted as the tail (column `Tail`) and not compared: at the onset of
+  the ionization coefficient (20 orders of magnitude) BOLSIG+ versions differ by factors that have no practical weight, and they
+  dominated `Largest` (+10134 % for He at 4.3 Td, where α/N is far below 1e-6 of its maximum)
+
+## 0.106.0
+
+* `compare` (diff, rebuild): diffusion datasets (E/N -> coefficient) compared as curves: on the same grid value by value, else the
+  second interpolated (log-log) onto the first one's E/N; the median and the largest relative deviation and the E/N of the largest
+  (values below 1e-12 of the largest left out: the ionization coefficient below threshold). Before: only "values differ"
+  (`CurveDifference`; `diff --json`: `curve`)
+* `rebuild`: the diffusion datasets that differ in a table of their own (set, dataset, points, median, largest, at E/N, source of
+  the rebuilt set), with a legend
+
+## 0.105.1
+
+* BOLSIG+: the downloaded ZIP is looked for in ~/Downloads, ~/Desktop and the current directory (the newest of all)
+
+## 0.105.0
+
+* BOLSIG+, semi-automatic (sources/bolsig.py): you download the Linux ZIP once (bolsigplus<date>-linux.zip, BOLSIG+ may not be
+  redistributed); `piclas-db guide` → BOLSIG+ finds it in ~/Downloads (or waits until it is there), installs `bolsigminus` into
+  piclas-db's data directory ($XDG_DATA_HOME/piclas-db/bolsig, not the store), and runs it for the selected sets
+* `fetch --need bolsig/<database>/<target>` (also from `rebuild` when BOLSIG+ is installed): the input written from the stored LXCat
+  download (one database, electron impact on the target, the complete set), the script with the settings of SpeciesDatabase.h5
+  (guide presets) or defaults, the result (E/N format: conditions, input cross-sections, transport coefficients) stored as
+  `bolsig/<database>/<target>`, version, settings, script and source download in its meta data
+* recipe section `diffusion:` (`source: bolsig/biagi-v7.1/ar`, `pair`, `database`, `datasets`): /Diffusion-Coefficients built from
+  the result (MOBILITY, DIFFUSION, IONIZATION, ENERGY; `* Parameters` as in SpeciesDatabase.h5); `rebuild` derives it for every
+  set of the old file whose result is in the store or that BOLSIG+ can compute, the others are copied (note with the guide)
+* fix: `rebuild` replaced /Diffusion-Coefficients by the old file's sets as a whole; now only the sets not rebuilt are copied
+* rebuild output: a /Diffusion-Coefficients table (set, source, rebuilt or copied)
+
+## 0.104.0
+
+* `piclas-db guide` → BOLSIG+: a selection list of the electron cross-section sets in the store (one per database of an LXCat
+  download: `biagi-v7.1+phelps/ar` gives biagi-v7.1/ar and phelps/ar), with the settings of SpeciesDatabase.h5 where it has a set
+  and whether a BOLSIG+ result is in the store; the old file's sets without a result are preselected. Enter: the guide once, then
+  per further set its settings and file name
+* guide `bolsig/...`: the settings of the chosen set only (presets in guides.yaml, from the attribute `* Parameters` of the old
+  file); a set the old file does not use: what to choose
+
+## 0.103.0
+
+* `guide bolsig/<databases>/<target>` (e.g. `bolsig/biagi-v7.1/ar`): the transport data of /Diffusion-Coefficients are BOLSIG+
+  results computed from a cross-section set; the guide names the settings of the old file (Tgas, E/N range, points, EEDF, point
+  distribution per set), the run online at LXCat or with the local bolsigminus on the stored cross-section file, the file name and
+  the citation (Hagelaar and Pitchford 2005). The reader of the result follows with the first output file
+* `rebuild`: a note per copied diffusion set with the guide command that would rebuild it
+
+## 0.102.1
+
+* `rebuild`, /Species: the sources (ATcT 1.228, NIST ASD, name, formula, ...) grey, only the attributes in the colour of their
+  origin (green from the store, cyan derived, yellow copied); `Row.mark_colors` in common/table.py gives the matches of a cell's
+  pattern their own colour
+
 ## 0.102.0
 
 * `structure: formula` derives also `InteractionID` (1 atom, 2 molecule, 4 electron, 10 atomic ion, 20 molecular ion; PICLas
