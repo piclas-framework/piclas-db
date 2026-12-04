@@ -89,7 +89,8 @@ def piclas_name(name: str) -> str:
 
 def products(process: str) -> list[str]:
     """Products of an LXCat process in PICLas names, heavy species first, electrons last"""
-    right = process.split('->', 1)[1].split(',', 1)[0] if '->' in process else ''
+    arrow = re.search(r'<?(?:->|=>|→)', process)  # TXT '->', XML downloads may write '→' or '<=>'
+    right = process[arrow.end() :].split(',', 1)[0] if arrow else ''
     names = [piclas_name(part) for part in right.split(' + ') if part.strip()]
     heavy = [name for name in names if name != 'electron']
     return heavy + ['electron'] * (len(names) - len(heavy))
@@ -100,13 +101,37 @@ def threshold(process: LXCatProcess) -> Optional[float]:
     return float(match.group(1)) if match else None
 
 
+def excitation_evidence(process: LXCatProcess) -> tuple[XSecKind, bool]:
+    """Kind of an excitation and whether the LXCat text says it: the excited state in parentheses (N2(rot); N2(v1), H2(v2):
+    vibration; an electronic state label N2(A3,v0-4), N2(B'3), N2(a''1): electronic, also with a vibrational range; Phelps writes
+    vibrational levels of molecules as CO2(0.083eV) and electronic ones with an asterisk, CO2*(7.0eV), Ar*(11.55eV)), else the
+    comments ('vibrational', 'rotational'); without either: ELECTRONIC, not said (False)"""
+    text = process.process.rsplit(',', 1)[0] if process.process.rstrip().endswith(process.type.capitalize()) else process.process
+    product = text.split('->', 1)[-1].strip()
+    groups = re.findall(r'(\*?)\(([^()]*)\)', product)  # H2(B3SIG)(8.9eV): the state first, then the energy
+    for _, inner in groups:  # a state label decides before an energy
+        inner = inner.strip()
+        if re.search(r'\brot|^j\s*=?\s*\d', inner, re.IGNORECASE):  # rot, j0-2, J=1-3
+            return XSecKind.ROTATION, True
+        if re.match(r'v\s*=?\s*\d|vib', inner, re.IGNORECASE):  # v1, v1res, V2, v=2 (before the state labels: v1 is no electronic state)
+            return XSecKind.VIBRATION, True
+        if re.match(r"[A-Za-z]'*\d|n\s*=\s*\d|SUM\b|RYDBERG", inner, re.IGNORECASE):  # A3, B'3, a''1, B3SIG, C1PI; H(n=2); SUM, RYDBERG_SUM
+            return XSecKind.ELECTRONIC, True
+    for star, inner in groups:
+        if re.fullmatch(r'[\d.]+\s*eV', inner.strip(), re.IGNORECASE):  # Phelps: CO2(0.083eV) vibration, CO2*(7.0eV) electronic
+            return (XSecKind.ELECTRONIC if star else XSecKind.VIBRATION), True
+    comments = ' '.join(process.comments)
+    if re.search(r'\brotation', comments, re.IGNORECASE):
+        return XSecKind.ROTATION, True
+    if re.search(r'\bvib', comments, re.IGNORECASE):
+        return XSecKind.VIBRATION, True
+    if re.search(r'\belectronic', comments, re.IGNORECASE):
+        return XSecKind.ELECTRONIC, True
+    return XSecKind.ELECTRONIC, False
+
+
 def excitation_kind(process: LXCatProcess) -> XSecKind:
-    text = process.process.split(',', 1)[0]
-    if re.search(r'\brot|\bJ\s*=|\(J', text, re.IGNORECASE):
-        return XSecKind.ROTATION
-    if re.search(r'v\s*=\s*\d|\bvib', text, re.IGNORECASE):
-        return XSecKind.VIBRATION
-    return XSecKind.ELECTRONIC
+    return excitation_evidence(process)[0]
 
 
 def info(process: LXCatProcess) -> str:
@@ -207,6 +232,7 @@ def add_cross_sections(database: Database, selection: CrossSectionSelection, fou
     pair = database.collision_pairs.setdefault(pair_name, CollisionPair(name=pair_name))
 
     used: list[StoreEntry] = []
+    chosen = sorted(chosen, key=lambda item: 'complete set' not in item[0].parameters)  # of two processes with one name, the one of the complete set
     for process, file, entry in chosen:
         kind, group, key = classify(process, selection, report)
         if kind is None:
@@ -217,6 +243,9 @@ def add_cross_sections(database: Database, selection: CrossSectionSelection, fou
                 report.notes.append(f'{pair_name}: {process.process}: no threshold in PARAM., skipped')
                 continue
             key = str(value)
+        if not key:  # e.g. a reaction whose products cannot be read from the LXCat text: no dataset name for PICLas
+            report.notes.append(f'{pair_name}: {process.process}: no dataset name (no products or threshold in the LXCat text), skipped')
+            continue
         if any(existing.group == group and existing.key == key for existing in pair.cross_sections):
             report.notes.append(f'{pair_name}: {group + "/" if group else ""}{key} exists already, {process.process} skipped')
             continue
@@ -230,7 +259,9 @@ def add_cross_sections(database: Database, selection: CrossSectionSelection, fou
 
 def classify(process: LXCatProcess, selection: CrossSectionSelection, report: BuildReport) -> tuple[Optional[XSecKind], Optional[str], str]:
     """PICLas kind, group and dataset name of an LXCat process"""
-    if process.type in selection.types:
+    if process.process in selection.kinds:  # the kind of this process given in the recipe (derived: the old file's, where LXCat does not say it)
+        kind = XSecKind(selection.kinds[process.process])
+    elif process.type in selection.types:
         kind = XSecKind(selection.types[process.type])
     elif process.type in ('ELASTIC', 'EFFECTIVE'):
         kind = XSecKind(process.type)
@@ -244,7 +275,12 @@ def classify(process: LXCatProcess, selection: CrossSectionSelection, report: Bu
         report.notes.append(f'{process.species}: {process.process}: type {process.type} not supported, skipped (map it with "types")')
         return None, None, ''
     if kind is XSecKind.REACTION:
-        return kind, 'REACTION', '-'.join(products(process.process))
+        named = products(process.process)
+        if not named and process.type == 'IONIZATION':  # 'E + Xe, Ionization' (no products in the text): single ionization of the target
+            target = process.species.split('/')[-1].strip()
+            named = [piclas_name(f'{target}^+'), 'electron', 'electron']
+            report.notes.append(f'{process.species}: {process.process}: no products in the LXCat text, taken as {"-".join(named)} (single ionization)')
+        return kind, 'REACTION', '-'.join(named)
     if kind in (XSecKind.ELASTIC, XSecKind.EFFECTIVE, XSecKind.BACKSCATTER):
         return kind, None, kind.value
     return kind, kind.value, ''
@@ -297,7 +333,7 @@ def lxcat_database(file: LXCatFile, path: str) -> Database:
                 if value is None:
                     continue
                 key = str(value)
-            if any(existing.group == group and existing.key == key for existing in pair.cross_sections):
+            if not key or any(existing.group == group and existing.key == key for existing in pair.cross_sections):
                 continue
             provenance = Provenance(reference=reference(file, process.database), info=info(process))
             pair.cross_sections.append(CrossSection(kind=kind, key=key, data=process.data.copy(), group=group, threshold=value, provenance=provenance))
@@ -548,9 +584,9 @@ def add_species_parameters(database: Database, selection: SpeciesParameterSelect
         if wanted_species and row.species not in wanted_species:
             continue
         species = database.species.get(row.species)
+        if species is None and wanted_species:  # named in the selection (a derived recipe names every species): it is created
+            species = database.species.setdefault(row.species, Species(name=row.species))
         if species is None:
-            if wanted_species:
-                report.notes.append(f'{source}: {row.species} is not a species of the database')
             continue
         wanted = {name for column in wanted_attributes or [] for name in targets(column)}  # a recipe may name the column (alpha) or the attribute (alphaVSS)
         values = {name: value for name, value in si_values(record, row).items() if not wanted or name in wanted}

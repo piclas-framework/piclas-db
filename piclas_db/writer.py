@@ -120,6 +120,8 @@ def write_database(database: Database, path: Union[str, pathlib.Path], provenanc
             write_provenance(group.attrs, pair.provenance)
             for xsec in pair.cross_sections:
                 parent = group.require_group(xsec.group) if xsec.group else group
+                if not xsec.key:
+                    raise ValueError(f'/Cross-Sections/{pair.name}/{xsec.group or ""}: a cross-section without a dataset name ({xsec.kind.value})')
                 dataset = parent.create_dataset(xsec.key, data=xsec.data.astype(np.float64))
                 dataset.attrs.create('Type', fixed_strings(xsec.kind.value))
                 if xsec.threshold is not None:
@@ -153,6 +155,8 @@ def write_xsec_database(database: Database, path: Union[str, pathlib.Path], prov
             write_provenance(group.attrs, pair.provenance)
             for xsec in pair.cross_sections:
                 parent = group.require_group(xsec.group) if xsec.group else group
+                if not xsec.key:
+                    raise ValueError(f'/Cross-Sections/{pair.name}/{xsec.group or ""}: a cross-section without a dataset name ({xsec.kind.value})')
                 dataset = parent.create_dataset(xsec.key, data=xsec.data.astype(np.float64))
                 dataset.attrs.create('Type', fixed_strings(xsec.kind.value))
                 if xsec.threshold is not None:

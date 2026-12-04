@@ -96,8 +96,12 @@ with every download, the report shows what it covers.
 
 ### Species
 
+`rebuild` (without `--explain`) takes the values a table gives (✓, ≈) from that table: the derived recipe has a
+`species_parameters` entry per table with those species and attributes; values no table gives are copied from the old file and
+listed as copied.
+
 With species parameter tables in the store ([literature.md](literature.md), e.g. Bird 1994, Tables A1–A3), `rebuild --explain` also
-compares the species attributes: one row per species, per attribute the h5 value and a column per table (✓ the same within 0.5 %,
+compares the species attributes: one row per species, per attribute the h5 value and a column per table (✓ the same within 0.1 %,
 ✗ with the value of the table; `~` dim: a diameter of a table at another Tref than the file's, not comparable). Only one section: `--section species` (or `cross-sections`, `reactions`).
 
 ```

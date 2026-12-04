@@ -3,6 +3,52 @@
 piclas-db starts with version 0.1.0. The minor version (0.x.0) is incremented with each development step until the tool is
 feature complete, which will be released as version 1.0.0. The version is defined in `pyproject.toml` only.
 
+## 0.96.2
+
+* `rebuild --explain --report`: the Markdown report has the `/Species` comparison too (one table, without colors)
+
+## 0.96.1
+
+* fix: LXCat excitations with the state and the energy in two brackets (Phelps H2: `H2(j0-2)(0.044eV)`, `H2(B3SIG)(8.9eV)`,
+  `H(n=2)(15.0eV)`) came out as VIBRATION (only the energy bracket was read): the state bracket decides first (`j0-2`: rotation,
+  `V1`: vibration, `B3SIG`, `C1PI`, `n=2`, `RYDBERG_SUM`: electronic), the energy bracket only without a state
+
+## 0.96.0
+
+* LXCat excitations: the kind from the excited state as Phelps and Biagi write it: `N2(rot)`; `N2(v1)`, `N2(v1res)`: vibration;
+  an electronic state label `N2(A3,v0-4)`, `N2(B'3)`, `N2(a''1)`, `N2(SUM)`: electronic (also with a vibrational range); Phelps'
+  `CO2(0.083eV)` (no asterisk): vibration, `CO2*(7.0eV)`, `Ar*(11.55eV)`: electronic; then the comments
+* `rebuild`: where the LXCat text does not say the kind (`E + CO2, Excitation`, 3.85 eV), the derived recipe gives the old file's
+  (`kinds:` per process, also usable in recipes by hand) and notes it
+* LXCat: of two processes with the same name (Phelps N2: `N2(rot)` twice), the one of the complete set is taken
+
+## 0.95.0
+
+* `rebuild`: the derived recipe takes from each LXCat download only the processes the old file has (identified by their LXCat
+  header; `processes:` in the recipe), not all processes of the download (before: ionizations and other processes the old file did
+  not have came out as "only in B")
+* `rebuild`: vibrational levels (`VibrationalLevel`, e.g. N2) not rebuilt are copied from the old file (before: lost)
+* LXCat excitations: vibrational states as LXCat writes them (`N2(v1)`, `H2(v2)`) and, if the reaction text does not say it
+  (`CO2(0.083eV)`), from the comments of the process ("vibrational", "rotational"); before they came out as ELECTRONIC
+* LXCat ionization without products in the text (`E + Xe, Ionization`, Hayashi XML): single ionization of the target
+  (`XeIon1-electron-electron`), with a note
+* species tables: a value matches within 0.1 % (before 0.5 %, which let Bird 1994's CO diameter 4.19 match the file's 4.17); a
+  value that is the table's rounded to the file's digits stays `≈`
+
+## 0.94.1
+
+* fix: `rebuild`/`build` stopped in the writer (`TypeError: expected bytes, str found`) on a cross-section without a dataset name:
+  an LXCat process whose products could not be read from the reaction text; such a process is now skipped with a note naming
+  it, the products are also read after `→` and `<=>` (XML downloads), and the writer refuses an unnamed cross-section with a message
+
+## 0.94.0
+
+* `rebuild`: the derived recipe takes the species values that the species tables in the store give (the ✓ and ≈ of `rebuild
+  --explain`) with `species_parameters` (source, attributes, species; literature tables first, then CCCBDB, NIST-JANAF); a value
+  several tables give: from the first, the others in the recipe notes; values no table gives are copied from the old file
+  (attribute by attribute, listed as copied, the old reference kept for them)
+* build: a species named in a `species_parameters` selection is created if the database does not have it yet
+
 ## 0.93.1
 
 * species tables: large values without exponent (`HeatOfFormation_K` 49970 instead of 4.997e+04) in `rebuild --explain` and

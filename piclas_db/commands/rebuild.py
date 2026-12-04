@@ -36,7 +36,7 @@ from piclas_db.model import CollisionPair, Database
 from piclas_db.readers import DatabaseReadError, read_database
 from piclas_db.rebuild import Derivation, derive, recipe_yaml
 from piclas_db.recipe import RecipeError, parse_recipe
-from piclas_db.resolve import Origin, resolve
+from piclas_db.resolve import Origin, Requirement, resolve
 from piclas_db.common.style import rule, styled
 from piclas_db.store import Store
 from piclas_db.writer import write_database
@@ -47,12 +47,24 @@ def copy_not_rebuilt(old: Database, new: Database) -> list[str]:
     """Copy everything that was not rebuilt from original files, so that the new file is complete; returns what was copied"""
     copied = []
     for name, species in old.species.items():
+        rebuilt = name in new.species
         target = new.species.setdefault(name, copy.deepcopy(species))
         if target is species or target.attributes == {} and species.attributes:
             target.attributes = copy.deepcopy(species.attributes)
+        elif rebuilt:  # some values from original files (species tables, ATcT): the others from the old file
+            missing = [key for key in species.attributes if key not in target.attributes]
+            for key in missing:
+                target.attributes[key] = copy.deepcopy(species.attributes[key])
+            if missing:
+                copied.append(f'/Species/{name}: {", ".join(missing)}')
+            if missing and target.provenance.reference and species.provenance.reference and species.provenance.reference not in target.provenance.reference:
+                target.provenance.reference = f'{target.provenance.reference}; old file ({", ".join(missing)}): {species.provenance.reference}'
         if target.electronic_levels is None and (species.electronic_levels is not None or species.electronic_placeholder):
             target.electronic_levels, target.electronic_placeholder = copy.deepcopy(species.electronic_levels), species.electronic_placeholder
             copied.append(f'/Species/{name}/ElectronicLevel')
+        if target.vibrational_levels is None and species.vibrational_levels is not None:
+            target.vibrational_levels = copy.deepcopy(species.vibrational_levels)
+            copied.append(f'/Species/{name}/VibrationalLevel')
         if not target.provenance.reference and species.provenance.reference:
             target.provenance = copy.deepcopy(species.provenance)
     for name, pair in old.collision_pairs.items():
@@ -91,6 +103,25 @@ def explain_species(database: Database, store: Store) -> None:
     print('\n'.join(species_tables.terminal(checks, sorted(database.species), tables, min(shutil.get_terminal_size((200, 24)).columns, 200))))
     print(styled(species_tables.summary(checks, sorted(database.species)), 'heading'))
     print()
+
+
+def species_report(database: Database, store: Store) -> str:
+    """/Species for the Markdown report: the comparison with the species tables as in the terminal, without colors, one table"""
+    from piclas_db import species_tables  # noqa: PLC0415
+    from piclas_db.common.table import COLOR_MODE  # noqa: PLC0415
+
+    tables = species_tables.stored_species_tables(store)
+    if not database.species or not tables:
+        return ''
+    checks = species_tables.explain_species(database.species, tables)
+    mode = COLOR_MODE['mode']
+    COLOR_MODE['mode'] = 'never'
+    try:
+        lines = species_tables.terminal(checks, sorted(database.species), tables, 10**6)
+    finally:
+        COLOR_MODE['mode'] = mode
+    intro = ' '.join(species_tables.INTRO)
+    return f'\n## Species\n\n{intro}\n\n```\n' + '\n'.join(lines) + '\n```\n\n' + species_tables.summary(checks, sorted(database.species)) + '\n'
 
 
 def explain_reactions(database: Database, store: Store) -> list:
@@ -134,6 +165,8 @@ def explain(args: argparse.Namespace) -> int:
     reactions = explain_reactions(old, store) if 'reactions' in sections else []
     if args.report:
         text = explaining.report(args.source, results)
+        if 'species' in sections:
+            text += species_report(old, store)
         if reactions:
             text += '\n## Reactions\n\n```\n' + '\n'.join(line for result in reactions for line in rates.describe(result)) + '\n```\n\n' + rates.summary(reactions) + '\n'
         pathlib.Path(args.report).write_text(text, encoding='utf-8')
@@ -142,6 +175,17 @@ def explain(args: argparse.Namespace) -> int:
         pathlib.Path(args.recipe_out).write_text(explaining.recipe_draft(args.source, results), encoding='utf-8')
         print(f'Recipe draft: {args.recipe_out}')
     return 0
+
+
+def add_species_parameters(derivation: Derivation, old: Database, store: Store) -> list[str]:
+    """species_parameters of the derived recipe: the species values that the species tables in the store give (rebuild --explain:
+    ✓ or ≈); returns the values several tables give (recipe notes)"""
+    from piclas_db import species_tables  # noqa: PLC0415
+    from piclas_db.recipe import SpeciesParameterSelection  # noqa: PLC0415
+
+    selections, alternatives = species_tables.recipe_selections(old.species, species_tables.stored_species_tables(store))
+    derivation.recipe.species_parameters = [SpeciesParameterSelection(Requirement.parse(source), attributes, species) for source, attributes, species in selections]
+    return alternatives
 
 
 def run(args: argparse.Namespace) -> int:
@@ -175,7 +219,8 @@ def run(args: argparse.Namespace) -> int:
                 specs, models, notes = rates.specs_from_database(old, rates.stored_tables(store))
                 derivation.recipe.reaction_specs, derivation.recipe.chemistry_models = specs, models
                 derivation.unresolved.extend(notes)
-            recipe_text = yaml.safe_dump(recipe_yaml(derivation.recipe, derivation.unresolved), sort_keys=False, allow_unicode=True, width=1000)
+            alternatives = add_species_parameters(derivation, old, store)
+            recipe_text = yaml.safe_dump(recipe_yaml(derivation.recipe, derivation.unresolved, tuple(alternatives)), sort_keys=False, allow_unicode=True, width=1000)
             origin = f'Recipe derived from {args.source}'
         recipe_file.write_text(recipe_text)
         resolutions = resolve(store, derivation.recipe.requirements, update=not args.offline)
@@ -208,7 +253,11 @@ def run(args: argparse.Namespace) -> int:
     copied = copy_not_rebuilt(old, new)
     sources = [(str(resolution.requirement), resolution.entry.relative, str(resolution.entry.meta.get('sha256')), resolution.entry.meta.get('retrieved')) for resolution in resolutions if resolution.entry is not None]
     record = provenance.create(f'rebuild {args.source}', recipe_text=recipe_text, sources=sources, input_file=(pathlib.Path(args.source), old.schema.name))
-    write_database(new, output, record)
+    try:
+        write_database(new, output, record)
+    except ValueError as e:
+        print(f'ERROR: {output} not written: {e}')
+        return 1
     print(f'\nRebuilt {len(report.added)} entries from original files, copied {len(copied)} from the old file: {output}')
     for line in copied:
         print(f'  copied (not rebuilt)  {line}')

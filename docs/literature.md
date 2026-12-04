@@ -531,7 +531,7 @@ piclas-db literature add bird-1994/tablea2-vhs.extraction.yaml
 ```
 
 `rebuild --explain` compares every species attribute of a database with all species tables in the store (`/Species`: ✓ match within
-0.5 %, ✗ differs with the value of the table; [rebuild.md](rebuild.md)). A recipe takes them with:
+0.1 %, ✗ differs with the value of the table; [rebuild.md](rebuild.md)). A recipe takes them with:
 
 ```yaml
 species_parameters:

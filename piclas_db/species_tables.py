@@ -127,7 +127,7 @@ def formatted(value: Value, scale: float = 1.0) -> str:
     return ' '.join(text if count == 1 else f'{text}×{count}' for text, count in parts)
 
 
-RELATIVE_TOLERANCE = 5.0e-3  # a printed value with 3 digits (4.17) against a converted one
+RELATIVE_TOLERANCE = 1.0e-3  # converted values (cm⁻¹ -> K, kJ/mol -> K); 0.5 % let 4.17 match 4.19 (Bird 1994, CO)
 
 
 class SpeciesTableError(Exception):
@@ -263,6 +263,14 @@ class StoredTable:
     def name(self) -> str:
         return self.label or str(self.entry.meta.get('dataset'))
 
+    def source_of(self, row: SpeciesRow) -> str:
+        """Recipe source of a row: literature/<paper>/<table>, cccbdb/<species> (one page per species), nist-janaf/<table>"""
+        if self.label == 'cccbdb/experimental':
+            return f'cccbdb/{row.species.lower()}'
+        if self.label == 'nist-janaf/tables':
+            return f'nist-janaf/{row.row.lower()}'
+        return f'literature/{self.name}'
+
     def citation(self, row: SpeciesRow) -> str:
         source = self.record.get('source') or {}
         table = f', Table {source["table"]}' if source.get('table') else ''
@@ -339,7 +347,7 @@ def compare_number(stored: float, value: float, attribute: str = '') -> str:
 
 
 def compare(stored: Value, value: Value, attribute: str = '') -> str:
-    """match (within 0.5 %), rounded (the table's value rounded to the stored digits; not for Tref, a condition) or differs; lists
+    """match (within 0.1 %), rounded (the table's value rounded to the stored digits; not for Tref, a condition) or differs; lists
     (vibrational modes) are compared sorted, value by value"""
     if not isinstance(stored, list) and not isinstance(value, list):
         return compare_number(stored, value, attribute)
@@ -361,8 +369,39 @@ class SpeciesCheck:
     expected: Value
 
 
+def recipe_selections(species: dict, tables: list[StoredTable]) -> tuple[list[tuple[str, list[str], list[str]]], list[str]]:
+    """species_parameters for a rebuild: per table the species and attributes whose values it gives (✓ or ≈; not a diameter at
+    another Tref), as (source, attributes, species); a value several tables give is taken from the first one (literature tables,
+    then CCCBDB, NIST-JANAF), the others are named in the notes"""
+    checks = explain_species(species, tables)
+    assigned: dict[tuple[str, str], str] = {}
+    chosen: dict[str, dict[str, set[str]]] = {}
+    notes = []
+    for table in tables:
+        key = table.name.removeprefix('literature/')
+        rows = {row.species: row for row in table.rows}
+        for check in checks:
+            if check.table != key or check.status not in ('match', 'rounded') or check.species not in rows:
+                continue
+            source = table.source_of(rows[check.species])
+            first = assigned.get((check.species, check.attribute))
+            if first is not None:
+                if first != source and check.attribute != 'Tref':  # Tref: the same reference temperature in many tables, not a choice
+                    notes.append(f'{check.species} {check.attribute}: from {first}, also in {source}')
+                continue
+            assigned[(check.species, check.attribute)] = source
+            chosen.setdefault(source, {}).setdefault(check.species, set()).add(check.attribute)
+    selections = []
+    for source, by_species in chosen.items():
+        groups: dict[tuple[str, ...], list[str]] = {}
+        for name, attributes in by_species.items():  # species with the same attributes in one selection
+            groups.setdefault(tuple(sorted(attributes, key=lambda item: ORDER.index(item) if item in ORDER else len(ORDER))), []).append(name)
+        selections += [(source, list(attributes), sorted(names)) for attributes, names in groups.items()]
+    return selections, notes
+
+
 def explain_species(species: dict, tables: list[StoredTable]) -> list[SpeciesCheck]:
-    """Every species attribute of a database that a stored table gives, compared with each table (match within 0.5 %)"""
+    """Every species attribute of a database that a stored table gives, compared with each table (match within 0.1 %)"""
     checks = []
     for table in tables:
         for row in table.rows:
@@ -449,7 +488,7 @@ def species_matrix(checks: list[SpeciesCheck], species: list[str], groups: list[
 
 def terminal(checks: list[SpeciesCheck], species: list[str], tables: list[StoredTable], width: Optional[int] = None) -> list[str]:
     """/Species for the terminal: one row per species; per attribute the h5 value and one column per table that gives it:
-    ✓ (the same within 0.5 %) or ✗ with the value of the table; attributes that do not fit beside each other go into a second
+    ✓ (the same within 0.1 %) or ✗ with the value of the table; attributes that do not fit beside each other go into a second
     table below; a legend names the tables"""
     from piclas_db.common.style import styled  # noqa: PLC0415
     from piclas_db.common.table import paint, use_color  # noqa: PLC0415
@@ -471,7 +510,7 @@ def terminal(checks: list[SpeciesCheck], species: list[str], tables: list[Stored
     lines.extend(
         [
             (
-                f'{styled("Legend", "heading")}  {paint_("N2", "cyan")} species   {paint_("4.07", "value")} value in the h5 file   {paint_("✓", "green")} the same in the table (within 0.5 %)'
+                f'{styled("Legend", "heading")}  {paint_("N2", "cyan")} species   {paint_("4.07", "value")} value in the h5 file   {paint_("✓", "green")} the same in the table (within 0.1 %)'
                 f'   {paint_("✗ 4.17", "red")} differs: the value of the table'
             ),
             f'        {paint_("≈ 2.618", "yellow")} the file has the table\'s value rounded (2.6)   {paint_("~ 4.17", "dim")} a table at another Tref: not comparable',

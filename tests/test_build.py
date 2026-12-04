@@ -254,3 +254,54 @@ def test_mostly_theoretical_levels_warning(tmp_path: pathlib.Path, capsys: pytes
     assert main(['build', str(recipe), '-o', str(tmp_path / 'db.h5'), '--store', str(tmp_path / 'store'), '--offline']) == 0
     out = capsys.readouterr().out
     assert 'WARNING Tx (nist-asd/levels/tx/' in out and '3 of 4 bound levels are theoretical; without them 1 remain' in out
+
+
+def test_products_and_unnamed_cross_sections() -> None:
+    """Products from the reaction text of TXT and XML downloads; a process without a dataset name is skipped, not written"""
+    from piclas_db.build import products  # noqa: PLC0415
+
+    assert products('E + He -> E + E + He^+, Ionization') == ['HeIon1', 'electron', 'electron']
+    assert products('e + He → e + e + He^+, Ionization') == ['HeIon1', 'electron', 'electron']
+    assert products('E + CO2, Attachment') == []
+
+
+def test_excitation_kinds_and_ionization_without_products() -> None:
+    """Excited states as Phelps and Biagi write them (LXCat process texts of 2026-12), 'E + Xe, Ionization'"""
+    from piclas_db.build import BuildReport, classify, excitation_evidence  # noqa: PLC0415
+    from piclas_db.model import XSecKind  # noqa: PLC0415
+    from piclas_db.recipe import CrossSectionSelection  # noqa: PLC0415
+    from piclas_db.resolve import Requirement  # noqa: PLC0415
+    from piclas_db.sources.lxcat import LXCatProcess  # noqa: PLC0415
+
+    def process(text: str, kind: str = 'EXCITATION', comments: tuple[str, ...] = (), species: str = 'e / N2') -> LXCatProcess:
+        return LXCatProcess(database='Phelps', type=kind, species=species, process=text, parameters='E = 0.29 eV, complete set', comments=list(comments))
+
+    vib, elec, rot = XSecKind.VIBRATION, XSecKind.ELECTRONIC, XSecKind.ROTATION
+    cases = {
+        'E + N2 -> E + N2(v1), Excitation': (vib, True),
+        'E + N2 -> E + N2(v1res), Excitation': (vib, True),
+        'E + N2 -> E + N2(rot), Excitation': (rot, True),
+        'E + N2 -> E + N2(A3,v0-4), Excitation': (elec, True),  # an electronic state with a vibrational range
+        "E + N2 -> E + N2(B'3), Excitation": (elec, True),
+        "E + N2 -> E + N2(a''1), Excitation": (elec, True),
+        'E + N2 -> E + N2(SUM), Excitation': (elec, True),
+        'E + CO2 -> E + CO2(0.083eV), Excitation': (vib, True),  # Phelps: vibrational levels without asterisk
+        'E + CO2 -> E + CO2*(7.0eV), Excitation': (elec, True),
+        'E + Ar -> E + Ar*(11.55eV), Excitation': (elec, True),
+        'E + CO2, Excitation': (elec, False),  # 3.85 eV: the text does not say it
+        'E + H2 -> E + H2(j0-2)(0.044eV), Excitation': (rot, True),  # Phelps H2: state, then energy
+        'E + H2 -> E + H2(V1)(0.516eV), Excitation': (vib, True),
+        'E + H2 -> E + H2(B3SIG)(8.9eV), Excitation': (elec, True),
+        'E + H2 -> E + H2(C1PI)(12.4eV), Excitation': (elec, True),
+        'E + H2 -> E + H(n=2)(15.0eV), Excitation': (elec, True),
+        'E + H2 -> E + H2(RYDBERG_SUM)(15.2eV), Excitation': (elec, True),
+    }
+    for text, expected in cases.items():
+        assert excitation_evidence(process(text)) == expected, text
+    assert excitation_evidence(process('E + CO2 -> E + CO2(0.339eV), Excitation', comments=('Vibrational Excitation.',))) == (vib, True)
+    report = BuildReport()
+    selection = CrossSectionSelection(source=Requirement('lxcat', 'hayashi/xe'), species='e / Xe')
+    assert classify(process('E + Xe, Ionization', 'IONIZATION', species='e / Xe'), selection, report) == (XSecKind.REACTION, 'REACTION', 'XeIon1-electron-electron')
+    assert 'single ionization' in report.notes[0]
+    given = CrossSectionSelection(source=Requirement('lxcat', 'phelps/co2'), species='e / CO2', kinds={'E + CO2, Excitation': 'VIBRATION'})
+    assert classify(process('E + CO2, Excitation', species='e / CO2'), given, report)[0] is vib  # the kind given in the recipe

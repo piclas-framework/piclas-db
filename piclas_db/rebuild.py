@@ -38,11 +38,12 @@ from typing import Optional
 # ----------------------------------------------------------------------------------------------------------------------------------
 # Local imports
 # ----------------------------------------------------------------------------------------------------------------------------------
+from piclas_db.build import excitation_evidence
 from piclas_db.model import CrossSection, Database
 from piclas_db.recipe import CrossSectionSelection, LevelSelection, Recipe
 from piclas_db.resolve import Requirement
 from piclas_db.sources.identify import database_slug, slug
-from piclas_db.sources.lxcat import canonical_process, load_lxcat
+from piclas_db.sources.lxcat import LXCatProcess, canonical_process, load_lxcat
 from piclas_db.store import Store, StoreEntry
 # ==================================================================================================================================
 
@@ -108,9 +109,10 @@ def fingerprint(species: str, process: str, updated: str) -> tuple[str, str, str
     return species.replace(' ', ''), canonical_process(process).replace(' ', ''), updated.strip()
 
 
-def lxcat_index(store: Store) -> dict[tuple[str, str, str], tuple[str, StoreEntry]]:
-    """Every LXCat process in the store by species, process and update time (unique per process in LXCat) -> database, file"""
-    index: dict[tuple[str, str, str], tuple[str, StoreEntry]] = {}
+def lxcat_index(store: Store) -> dict[tuple[str, str, str], tuple[str, StoreEntry, str, LXCatProcess]]:
+    """Every LXCat process in the store by species, process and update time (unique per process in LXCat) -> database, file, the
+    process as written in the file"""
+    index: dict[tuple[str, str, str], tuple[str, StoreEntry, str, LXCatProcess]] = {}
     for entry in store.entries():
         if entry.meta.get('provider') != 'lxcat' or entry.meta.get('kind') != 'cross-sections':
             continue
@@ -120,7 +122,7 @@ def lxcat_index(store: Store) -> dict[tuple[str, str, str], tuple[str, StoreEntr
             continue
         for process in parsed.processes:
             if process.updated:
-                index[fingerprint(process.species, process.process, process.updated)] = (process.database, entry)
+                index[fingerprint(process.species, process.process, process.updated)] = (process.database, entry, process.process, process)
     return index
 
 
@@ -128,6 +130,9 @@ def derive(database: Database, store: Store, levels_from_nist: bool = False) -> 
     derivation = Derivation(recipe=Recipe(path=f'derived from {database.path}'))
     selections: dict[tuple[str, str], CrossSectionSelection] = {}
     index = lxcat_index(store)
+    used: dict[tuple[str, str], list[str]] = {}  # selection -> processes of the old file found in the store (as written there)
+    unidentified: set[tuple[str, str]] = set()  # selections with a cross-section of the old file without LXCat header match
+    hints: dict[tuple[str, str], dict[str, tuple[str, LXCatProcess]]] = {}  # selection -> process -> (group in the old file, the process)
 
     for pair in database.collision_pairs.values():
         # Database of each LXCat species in this pair, for cross-sections without reference (e.g. ionization written by
@@ -152,6 +157,12 @@ def derive(database: Database, store: Store, levels_from_nist: bool = False) -> 
                 derivation.unresolved.append(f'/Cross-Sections/{name}: {reason} ({xsec.provenance.reference or "no reference"})')
                 continue
             key = (lxcat.lower(), species.replace(' ', ''))
+            if match is not None:
+                used.setdefault(key, []).append(match[2])
+                if xsec.group in ('VIBRATION', 'ELECTRONIC', 'ROTATION'):
+                    hints.setdefault(key, {})[match[2]] = (xsec.group, match[3])
+            else:
+                unidentified.add(key)
             if key not in selections:
                 entry = find_lxcat(store, lxcat, species)
                 target = species.rsplit('/', maxsplit=1)[-1].strip()
@@ -160,6 +171,13 @@ def derive(database: Database, store: Store, levels_from_nist: bool = False) -> 
                 )
                 selections[key] = CrossSectionSelection(source=source, species=species, database=lxcat, pair=pair.name)
 
+    for key, selection in selections.items():  # only the processes the old file has (else the rebuild adds all others of the download)
+        if key not in unidentified and used.get(key):
+            selection.processes = sorted(set(used[key]))
+        for process_text, (group, process) in hints.get(key, {}).items():  # the LXCat text does not say the kind: the old file's
+            if not excitation_evidence(process)[1]:
+                selection.kinds[process_text] = group
+                derivation.unresolved.append(f'{selection.species} {process_text}: kind not in the LXCat text, {group} as in the old file')
     derivation.recipe.cross_sections = list(selections.values())
 
     for species_entry in database.species.values():
@@ -272,22 +290,34 @@ def atomic_kind(species: str) -> str:
     return 'bare nucleus' if int(match.group(2) or 0) >= ELEMENTS.index(match.group(1)) + 1 else 'atom'
 
 
-def recipe_yaml(recipe: Recipe, unresolved: list[str]) -> dict[str, object]:
+def recipe_yaml(recipe: Recipe, unresolved: list[str], alternatives: tuple[str, ...] = ()) -> dict[str, object]:
     data: dict[str, object] = {'description': recipe.path}
     if recipe.cross_sections:
-        data['cross_sections'] = [{'source': str(selection.source), 'database': selection.database, 'species': selection.species, 'pair': selection.pair} for selection in recipe.cross_sections]
+        data['cross_sections'] = [
+            {'source': str(selection.source), 'database': selection.database, 'species': selection.species, 'pair': selection.pair}
+            | ({'processes': selection.processes} if selection.processes else {})
+            | ({'kinds': dict(selection.kinds)} if selection.kinds else {})
+            for selection in recipe.cross_sections
+        ]
     if recipe.levels:
         data['levels'] = [{'source': str(selection.source), 'species': selection.species} | ({} if selection.estimated else {'estimated': False}) for selection in recipe.levels]
     if recipe.masses != 'record':
         data['masses'] = recipe.masses
     if recipe.charges != 'data':
         data['charges'] = recipe.charges
+    if recipe.species_parameters:
+        data['species_parameters'] = [{'source': str(selection.source), 'attributes': selection.attributes, 'species': selection.species} for selection in recipe.species_parameters]
     if recipe.chemistry_models:
         data['chemistry_models'] = dict(recipe.chemistry_models)
     if recipe.reaction_specs:
         from piclas_db.rates import spec_yaml  # noqa: PLC0415
 
         data['reactions'] = {name: spec_yaml(spec) for name, spec in recipe.reaction_specs.items()}
+    notes = []
     if unresolved:
-        data['notes'] = ['No usable provenance in the old file (rebuilt only if the selected original data contain them):', *unresolved]
+        notes += ['No usable provenance in the old file (rebuilt only if the selected original data contain them):', *unresolved]
+    if alternatives:
+        notes += ['Species values that several stored tables give (the first is used; choose another by moving its species_parameters entry):', *alternatives]
+    if notes:
+        data['notes'] = notes
     return data

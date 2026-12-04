@@ -95,6 +95,7 @@ class CrossSectionSelection:
     pair: Optional[str] = None  # collision pair in the output; default: target-projectile in PICLas names
     processes: list[str] = field(default_factory=list)  # parts of PROCESS strings to include; empty: all
     types: dict[str, str] = field(default_factory=dict)  # LXCat type -> PICLas kind, e.g. {'Isotropic': 'ELASTIC'}
+    kinds: dict[str, str] = field(default_factory=dict)  # LXCat process -> PICLas kind, where the LXCat text does not say it
 
 
 @dataclass
@@ -202,7 +203,8 @@ def parse_recipe(text: str, path: str) -> Recipe:
         if not isinstance(entry, dict) or 'species' not in entry:
             raise RecipeError(f'{context}: "species" (LXCat SPECIES, e.g. "e / Ar") required')
         types = {str(key): str(value) for key, value in (entry.get('types') or {}).items()}
-        wrong = [value for value in types.values() if value not in KINDS]
+        kinds = {str(key): str(value) for key, value in (entry.get('kinds') or {}).items()}
+        wrong = [value for value in [*types.values(), *kinds.values()] if value not in KINDS]
         if wrong:
             raise RecipeError(f'{context}: unknown kind(s) {", ".join(wrong)} (allowed: {", ".join(KINDS)})')
         all_downloads = str(entry.get('source', '')).strip('/') == 'lxcat'
@@ -216,6 +218,7 @@ def parse_recipe(text: str, path: str) -> Recipe:
                 pair=entry.get('pair'),
                 processes=[str(process) for process in entry.get('processes') or []],
                 types=types,
+                kinds=kinds,
             )
         )
     for number, entry in enumerate(data.get('levels') or [], start=1):
